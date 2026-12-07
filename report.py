@@ -13,7 +13,7 @@ import pandas as pd
 import requests
 
 import data
-from analysis import (build_universe, compute, load_promoted, missing_stocks, missing_universe,
+from sector_analysis import (build_universe, compute, load_promoted, missing_stocks, missing_universe,
                       promote_sectors, recent_promoted, sector_stocks, suggest_sectors)
 
 HERE = Path(__file__).parent

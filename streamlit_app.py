@@ -7,7 +7,7 @@ import plotly.express as px
 import streamlit as st
 
 import data
-from analysis import (badge, build_universe, compute, load_promoted, missing_stocks, missing_universe,
+from sector_analysis import (badge, build_universe, compute, load_promoted, missing_stocks, missing_universe,
                       recent_promoted, sector_stocks, suggest_sectors)
 from pdf_report import build_pdf, fig_bytes, heat_png, momentum_png
 

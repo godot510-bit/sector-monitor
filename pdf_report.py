@@ -20,7 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont  # noqa: E402
 from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate,  # noqa: E402
                                 Spacer, Table, TableStyle)
 
-from analysis import sector_stocks  # noqa: E402
+from sector_analysis import sector_stocks  # noqa: E402
 
 UP, DN = colors.HexColor("#d93036"), colors.HexColor("#2563eb")
 GOLD, SILVER = colors.HexColor("#fde7e7"), colors.HexColor("#fff2dc")
