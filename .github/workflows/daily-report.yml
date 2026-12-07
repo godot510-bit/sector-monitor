@@ -1,0 +1,24 @@
+name: 주도섹터 데일리 리포트
+
+on:
+  schedule:
+    # 06:00 KST = 전날 21:00 UTC. 화~토 아침(= 월~금 장 마감 다음 날)에 보냄
+    - cron: "0 21 * * 1-5"
+  workflow_dispatch:   # Actions 탭에서 'Run workflow'로 바로 보내기
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python report.py
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          APP_URL: ${{ secrets.APP_URL }}
