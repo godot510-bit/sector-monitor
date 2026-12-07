@@ -13,7 +13,8 @@ import pandas as pd
 import requests
 
 import data
-from analysis import build_universe, compute, sector_stocks
+from analysis import (build_universe, compute, missing_stocks, missing_universe, sector_stocks,
+                      suggest_sectors)
 from pdf_report import build_pdf
 
 TOP = 5
@@ -31,14 +32,23 @@ def build():
     start = (date.today() - timedelta(days=540)).isoformat()
     listing = data.load_listing()
     sectors = pd.read_csv(Path(__file__).parent / "sectors.csv", dtype=str)
+    cand_path = Path(__file__).parent / "candidates.csv"
+    cands = pd.read_csv(cand_path, dtype=str) if cand_path.exists() else pd.DataFrame(columns=["섹터", "종목명"])
     print("상장목록 출처:", data.LISTING_NOTE)
     upjong, src = None, "내 섹터표"
-    if os.environ.get("SECTOR_MODE", "auto") != "custom":
+    if os.environ.get("SECTOR_MODE", "custom") != "custom":
         upjong, src, note = data.load_sectors_auto()
         print("업종 분류:", src or "없음(내 섹터표 사용)", note)
         src = src or "내 섹터표"
-    members, _ = build_universe(listing, upjong, sectors, min_cap=int(os.environ.get("MIN_CAP", 1000)))
-    codes = tuple(sorted(members["code"].unique()))
+    min_cap = int(os.environ.get("MIN_CAP", 0))
+    weighted = os.environ.get("WEIGHTING", "equal") == "marcap"
+    members, _ = build_universe(listing, upjong, sectors, min_cap=min_cap, weighted=weighted)
+    custom = upjong is None
+    cand_members = pd.DataFrame()
+    if custom and len(cands):
+        cand_members, _ = build_universe(listing, None, cands, min_cap=min_cap, weighted=weighted)
+        cand_members = cand_members[~cand_members["섹터"].isin(set(members["섹터"]))]
+    codes = tuple(sorted(set(members["code"]) | set(cand_members.get("code", []))))
     close, vol = data.load_prices(codes, start)
     close = close.dropna(how="all")
     vol = vol.reindex(close.index)
@@ -50,6 +60,19 @@ def build():
     # 마지막 거래일 기준 주봉 → 1주 = 최근 5거래일
     res = compute(members, close, vol, quotes, anchor="LAST", top_n=TOP)
     now = res["now"]
+    sugg = suggest_sectors(members, cand_members, close, vol, anchor="LAST", top_n=TOP) \
+        if len(cand_members) else pd.DataFrame()
+    sugg_on = sugg[sugg["제안"]] if len(sugg) else sugg
+
+    # 분류 밖 급등 종목 (시총 3,000억 이상)
+    missing = pd.DataFrame()
+    try:
+        uni = missing_universe(listing, set(codes), min_cap=int(os.environ.get("MISSING_CAP", 3000)))
+        if len(uni):
+            mcl, _ = data.load_prices(tuple(sorted(uni["code"])), (date.today() - timedelta(days=60)).isoformat())
+            missing = missing_stocks(uni, mcl, data.krx_industry(), pd.concat([members, cand_members]), top=10)
+    except Exception as e:
+        print("분류 밖 종목 찾기 실패:", e)
 
     idx = {}
     for nm, sym in (("코스피", "KS11"), ("코스닥", "KQ11")):
@@ -79,22 +102,38 @@ def build():
     for sec, v in now["1일"].sort_values(ascending=False).head(3).items():
         L.append(f"· {html.escape(sec)} {pct(v)}")
 
-    L.append(f"\n📋 <b>섹터 순위 TOP 20</b> / {len(now)}개 (점수 · 1주 · 순위변화)")
-    for sec, r in now.head(20).iterrows():
+    nshow = len(now) if len(now) <= 25 else 20
+    L.append(f"\n📋 <b>{'전체 섹터 순위' if nshow == len(now) else f'섹터 순위 TOP {nshow} / {len(now)}개'}</b> (점수 · 1주 · 순위변화)")
+    for sec, r in now.head(nshow).iterrows():
         ch = r["변화"]
         chs = "" if pd.isna(ch) or ch == 0 else (f" ▲{int(ch)}" if ch > 0 else f" ▼{int(-ch)}")
         L.append(f"{int(r['순위']):>2}. {html.escape(sec)} {r['점수']:.0f} · {r['r1w']:+.1f}%{chs}")
 
-    up = now[(now["변화"] >= 10) & (now["순위"] <= 20)].index.tolist()
+    up = now[(now["변화"] >= 5)].index.tolist()
     if up:
         L.append("\n🚀 <b>순위 급상승</b>: " + ", ".join(html.escape(s) for s in up))
+
+    if custom:
+        L.append("\n🧩 <b>추가 제안 섹터</b>")
+        if len(sugg_on):
+            for s, r in sugg_on.iterrows():
+                L.append(f"· <b>{html.escape(s)}</b> {r['이유']} (통합 {int(r['순위'])}위) · 1주 {r['r1w']:+.1f}% · 4주 {r['r4w']:+.1f}%")
+                L.append(f"   {html.escape(r['강세종목'])}")
+        else:
+            L.append("· 이번엔 기본 섹터를 넘어서는 후보가 없습니다")
+
+    if len(missing):
+        L.append("\n🔍 <b>분류 밖 급등 종목</b> (5일)")
+        for _, x in missing.head(7).iterrows():
+            tip = f" → {html.escape(x['제안섹터'])}" if x["제안섹터"] else (f" · {html.escape(x['업종'])}" if x["업종"] else "")
+            L.append(f"· {html.escape(x['name'])} {x['r5d']:+.1f}%{tip}")
 
     L.append("\n📄 전체 내용은 첨부 PDF")
     url = os.environ.get("APP_URL")
     if url:
         L.append(f'👉 <a href="{html.escape(url)}">앱에서 자세히 보기</a>')
 
-    pdf = build_pdf(res, idx)
+    pdf = build_pdf(res, idx, sugg=sugg_on if custom else None, missing=missing if len(missing) else None)
     return "\n".join(L), pdf, f"주도섹터_{d0:%Y%m%d}.pdf"
 
 

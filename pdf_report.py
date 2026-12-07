@@ -167,7 +167,7 @@ def heat_png(heat, order):
     return fig
 
 
-def build_pdf(res, idx=None, note="") -> bytes:
+def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
     S = _styles()
     now, top_n = res["now"], res["top_n"]
     buf = io.BytesIO()
@@ -267,6 +267,27 @@ def build_pdf(res, idx=None, note="") -> bytes:
         hw = [14] + [(W - 14) / (len(hist.columns) - 1)] * (len(hist.columns) - 1)
         E.append(_table(hr, [w * mm for w in hw], font_size=7.5))
         E.append(Paragraph("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호", S["small"]))
+
+    # 7. 추가 제안 섹터 / 분류 밖 급등 종목
+    if sugg is not None:
+        E.append(Paragraph("7. 추가 제안 섹터", S["h"]))
+        if len(sugg):
+            rows = [["후보 섹터", "이유", "통합순위", "1주", "4주", "20주↑", "거래대금", "강세 종목"]]
+            for sec, r in sugg.iterrows():
+                rows.append([sec, r["이유"], f"{int(r['순위'])}/{int(r['통합수'])}", _p(r["r1w"]), _p(r["r4w"]),
+                             f"{r['breadth']:.0f}%", f"{r['amt']:.1f}배", Paragraph(str(r["강세종목"]), S["small"])])
+            ww = [22, 22, 15, 13, 13, 12, 14, 55]
+            E.append(_table(rows, [w * W / sum(ww) * mm for w in ww], num_cols=range(2, 7), color_cols=(3, 4)))
+        else:
+            E.append(Paragraph("이번 주는 기본 섹터를 넘어서는 후보 섹터가 없습니다.", S["body"]))
+    if missing is not None and len(missing):
+        E.append(Paragraph("8. 분류 밖 급등 종목 (최근 5거래일)", S["h"]))
+        rows = [["종목명", "시총(억)", "현재가", "1일", "5일", "20일", "거래소 업종", "제안 섹터"]]
+        for _, x in missing.iterrows():
+            rows.append([x["name"], _p(x["marcap"], "{:,.0f}"), _p(x["price"], "{:,.0f}"), _p(x["chg"]),
+                         _p(x["r5d"]), _p(x["r20d"]), Paragraph(str(x["업종"]), S["small"]), x["제안섹터"]])
+        ww = [24, 15, 13, 11, 11, 11, 40, 22]
+        E.append(_table(rows, [w * W / sum(ww) * mm for w in ww], num_cols=range(1, 6), color_cols=(3, 4, 5)))
 
     def footer(canvas, doc_):
         canvas.saveState()

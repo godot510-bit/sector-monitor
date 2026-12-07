@@ -7,11 +7,13 @@ import plotly.express as px
 import streamlit as st
 
 import data
-from analysis import badge, build_universe, compute, sector_stocks
+from analysis import (badge, build_universe, compute, missing_stocks, missing_universe, sector_stocks,
+                      suggest_sectors)
 from pdf_report import build_pdf, fig_bytes, heat_png, momentum_png
 
 st.set_page_config(page_title="주도섹터 모니터", page_icon="📊", layout="wide")
 SECTOR_FILE = Path(__file__).parent / "sectors.csv"
+CAND_FILE = Path(__file__).parent / "candidates.csv"
 UP, DN = "#e5484d", "#3b82f6"   # 한국식: 상승 빨강, 하락 파랑
 
 load_listing = st.cache_data(ttl=60 * 60 * 12, show_spinner=False)(data.load_listing)
@@ -29,8 +31,17 @@ def default_sectors():
     return pd.read_csv(SECTOR_FILE, dtype=str)
 
 
+def default_cands():
+    try:
+        return pd.read_csv(CAND_FILE, dtype=str)
+    except Exception:
+        return pd.DataFrame(columns=["섹터", "종목명"])
+
+
 if "sectors" not in st.session_state:
     st.session_state.sectors = default_sectors()
+if "cands" not in st.session_state:
+    st.session_state.cands = default_cands()
 
 # ───────────────────────── 사이드바 ─────────────────────────
 with st.sidebar:
@@ -39,12 +50,11 @@ with st.sidebar:
                              help="켜면 지난주 금요일 마감 기준으로 봅니다 (주초 점검용).")
     top_n = st.slider("주도섹터로 볼 상위 개수", 3, 8, 5)
     st.divider()
-    mode = st.radio("섹터 분류", ["업종 자동 (네이버→KRX)", "내 섹터표"],
-                    help="네이버 증권 업종 분류를 먼저 쓰고, 막히면 거래소(KRX) 업종 분류를 씁니다. "
-                         "내 섹터표는 ‘섹터 편집’ 탭에서 고칩니다.")
-    weighting = st.radio("계산 방식", ["시총가중", "동일가중"], horizontal=True,
-                         help="시총가중 = 큰 종목이 더 크게 반영 (네이버 업종 등락률과 같은 방식)")
-    min_cap = st.select_slider("최소 시총(억)", [0, 300, 500, 1000, 2000, 3000, 5000], value=1000)
+    mode = st.radio("섹터 분류", ["내 섹터표 (기본 20개)", "업종 자동 (네이버→KRX)"],
+                    help="기본은 내 섹터표. 후보 섹터가 강해지면 ‘🧩 추가 제안’에 올라옵니다.")
+    weighting = st.radio("계산 방식", ["동일가중", "시총가중"], horizontal=True,
+                         help="동일가중 = 종목마다 같은 비중 · 시총가중 = 큰 종목이 더 크게 반영")
+    min_cap = st.select_slider("최소 시총(억)", [0, 300, 500, 1000, 2000, 3000, 5000], value=0)
     max_per = st.slider("업종당 최대 종목 (시총 상위)", 5, 40, 20)
     if st.button("시세 새로 받기"):
         for f in (load_prices, load_index, load_listing, load_quotes, load_upjong):
@@ -73,7 +83,13 @@ if members.empty:
     st.error("분석할 종목이 없습니다. 최소 시총을 낮추거나 ‘섹터 편집’ 탭을 확인하세요.")
     st.stop()
 
-codes = tuple(sorted(members["code"].unique()))
+custom = upjong is None
+cand_members = pd.DataFrame()
+if custom and len(st.session_state.cands):
+    cand_members, _ = build_universe(listing, None, st.session_state.cands, min_cap=min_cap,
+                                     max_per=max_per, weighted=weighting == "시총가중")
+    cand_members = cand_members[~cand_members["섹터"].isin(set(members["섹터"]))]
+codes = tuple(sorted(set(members["code"]) | set(cand_members.get("code", []))))
 with st.spinner(f"{len(codes)}개 종목 시세 받는 중… (첫 실행은 1분 정도)"):
     close, vol = load_prices(codes, start)
     quotes = load_quotes().reindex(list(codes))
@@ -84,6 +100,10 @@ quotes["chg"] = quotes["chg"].fillna((close.pct_change(fill_method=None).iloc[-1
 
 res = compute(members, close, vol, quotes, anchor="FRI",
               drop_partial_after=date.today() if drop_partial else None, top_n=top_n)
+sugg = suggest_sectors(members, cand_members, close, vol, anchor="FRI",
+                       drop_partial_after=date.today() if drop_partial else None, top_n=top_n) \
+    if custom and len(cand_members) else pd.DataFrame()
+sugg_on = sugg[sugg["제안"]] if len(sugg) else sugg
 if len(res["wc"]) < 15:
     st.error("주봉 데이터가 부족합니다."); st.stop()
 now, base = res["now"], res["base"]
@@ -216,8 +236,18 @@ def stock_cards(sec):
     return "".join(out)
 
 
-tab_m, tab_all, tab1, tab2, tab3, tab_pdf, tab4 = st.tabs(
-    ["📱 모바일", "📰 브리핑", "🏆 주도섹터", "🔎 섹터별 종목", "📈 주간 흐름", "📄 PDF", "✏️ 섹터 편집"])
+def sugg_html():
+    if not len(sugg_on):
+        return '<div class="m-sub">이번 주는 기본 섹터를 넘어서는 후보 섹터가 없습니다.</div>'
+    return "".join(
+        f'<div class="m-card" style="border-color:rgba(245,166,35,.6)"><div class="m-top">🧩 {s} '
+        f'<span style="font-size:13px;opacity:.75">{r["이유"]} · 통합 {int(r["순위"])}위/{int(r["통합수"])}</span></div>'
+        f'<div class="m-sub">1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 20주선 위 {r["breadth"]:.0f}% · '
+        f'거래대금 {r["amt"]:.1f}배<br>강세: {r["강세종목"]}</div></div>' for s, r in sugg_on.iterrows())
+
+
+tab_m, tab_all, tab1, tab2, tab3, tab_sg, tab_pdf, tab4 = st.tabs(
+    ["📱 모바일", "📰 브리핑", "🏆 주도섹터", "🔎 섹터별 종목", "📈 주간 흐름", "🧩 추가 제안", "📄 PDF", "✏️ 섹터 편집"])
 
 # ───────────────────────── 📱 모바일 ─────────────────────────
 with tab_m:
@@ -232,6 +262,9 @@ with tab_m:
             f'<div class="m-sub">1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 12주 {c(r["r12w"])}<br>'
             f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배<br>'
             f'{lead}</div></div>', unsafe_allow_html=True)
+
+    if custom:
+        st.markdown('<div class="m-h">🧩 추가 제안 섹터</div>' + sugg_html(), unsafe_allow_html=True)
 
     def m_rows(df):
         return "".join(
@@ -364,6 +397,10 @@ with tab_all:
                   for _, r in lh.iterrows()) + "</table>", unsafe_allow_html=True)
     st.caption("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호")
 
+    if custom:
+        st.markdown('<div class="ov-h">7. 추가 제안 섹터</div>' + sugg_html(), unsafe_allow_html=True)
+        st.caption("후보 섹터를 기본 20개와 같은 잣대로 점수 매겨, TOP 진입권·10위권·급상승이면 제안합니다.")
+
 
 # ───────────────────────── 1. 주도섹터 ─────────────────────────
 with tab1:
@@ -424,13 +461,89 @@ with tab3:
     st.dataframe(res["hist"], hide_index=True, use_container_width=True)
     st.caption("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호로 봅니다.")
 
+# ───────────────────────── 🧩 추가 제안 ─────────────────────────
+@st.cache_data(ttl=60 * 60 * 6, show_spinner=False)
+def find_missing(covered, min_cap_m):
+    uni = missing_universe(load_listing(), covered, min_cap=min_cap_m)
+    cl, _ = load_prices(tuple(sorted(uni["code"])), (date.today() - timedelta(days=60)).isoformat())
+    ind = data.krx_industry()
+    return uni, cl, ind
+
+
+with tab_sg:
+    if not custom:
+        st.info("‘내 섹터표’ 모드에서 쓰는 기능입니다.")
+    else:
+        st.subheader("① 후보 섹터 점검")
+        st.caption(f"기본 {len(now)}개 + 후보 {cand_members['섹터'].nunique() if len(cand_members) else 0}개를 "
+                   "같은 잣대로 점수 매긴 통합 순위. 🧩 = 추가 제안 (TOP 진입권 · 10위권 · 급상승 ▲8 이상)")
+        if len(sugg):
+            sv = sugg.reset_index().rename(columns={"index": "후보 섹터"})
+            sv["표시"] = sv["제안"].map({True: "🧩", False: ""})
+            st.dataframe(
+                sv[["표시", "후보 섹터", "순위", "점수", "변화", "r1w", "r4w", "breadth", "amt", "이유", "강세종목"]],
+                hide_index=True, use_container_width=True,
+                column_config={
+                    "표시": st.column_config.TextColumn("", width="small"),
+                    "순위": st.column_config.NumberColumn("통합순위"),
+                    "점수": st.column_config.NumberColumn(format="%.0f"),
+                    "변화": st.column_config.NumberColumn("순위변화", format="%+d"),
+                    "r1w": st.column_config.NumberColumn("1주", format="%.1f%%"),
+                    "r4w": st.column_config.NumberColumn("4주", format="%.1f%%"),
+                    "breadth": st.column_config.NumberColumn("20주선 위", format="%.0f%%"),
+                    "amt": st.column_config.NumberColumn("거래대금", format="%.1f배"),
+                })
+            pick = st.multiselect("기본 섹터표로 옮길 후보 섹터", sugg.index.tolist(), default=[])
+            if st.button("선택한 섹터를 기본 섹터표에 추가") and pick:
+                rows = st.session_state.cands[st.session_state.cands["섹터"].isin(pick)]
+                st.session_state.sectors = pd.concat([st.session_state.sectors, rows], ignore_index=True)
+                st.session_state.cands = st.session_state.cands[~st.session_state.cands["섹터"].isin(pick)]
+                st.rerun()
+
+        st.divider()
+        st.subheader("② 분류 밖 급등 종목")
+        st.caption("기본·후보 섹터 어디에도 없는 종목 중 최근 5거래일 상승률 상위. "
+                   "거래소 업종이 같은 기존 종목을 보고 들어갈 섹터를 제안합니다.")
+        mc = st.select_slider("대상 최소 시총(억)", [1000, 2000, 3000, 5000, 10000], value=3000, key="mc_missing")
+        if st.button("분류 밖 급등 종목 찾기", type="primary"):
+            st.session_state.find_missing = True
+        if st.session_state.get("find_missing"):
+            covered = tuple(sorted(set(members["code"]) | set(cand_members.get("code", []))))
+            with st.spinner("시장 전체에서 찾는 중… (1~2분)"):
+                uni, cl, ind = find_missing(covered, mc)
+            combo = pd.concat([members, cand_members], ignore_index=True)
+            ms = missing_stocks(uni, cl, ind, combo, top=20)
+            if ms.empty:
+                st.warning("시총 정보를 받지 못해 찾을 수 없습니다 (상장목록 출처 확인 필요).")
+            else:
+                st.dataframe(ms[["name", "marcap", "price", "chg", "r5d", "r20d", "업종", "제안섹터"]],
+                             hide_index=True, use_container_width=True,
+                             column_config={
+                                 "name": "종목명",
+                                 "marcap": st.column_config.NumberColumn("시총(억)", format="localized"),
+                                 "price": st.column_config.NumberColumn("현재가", format="localized"),
+                                 "chg": st.column_config.NumberColumn("1일", format="%+.1f%%"),
+                                 "r5d": st.column_config.NumberColumn("5일", format="%+.1f%%"),
+                                 "r20d": st.column_config.NumberColumn("20일", format="%+.1f%%"),
+                             })
+                add = st.multiselect("섹터표에 넣을 종목", ms["name"].tolist())
+                secs = sorted(set(st.session_state.sectors["섹터"]))
+                target = st.selectbox("넣을 섹터", secs + ["(새 섹터 이름 입력)"])
+                if target == "(새 섹터 이름 입력)":
+                    target = st.text_input("새 섹터 이름")
+                if st.button("선택 종목 추가") and add and target:
+                    new = pd.DataFrame({"섹터": target, "종목명": add})
+                    st.session_state.sectors = pd.concat([st.session_state.sectors, new], ignore_index=True)
+                    st.success(f"{target}에 {len(add)}개 추가 — ‘섹터 편집’에서 sectors.csv를 받아 GitHub에 올리세요.")
+
 # ───────────────────────── 📄 PDF ─────────────────────────
 with tab_pdf:
     st.write("‘📰 브리핑’ 탭과 같은 내용(주도섹터 TOP · 섹터 순위 10위 · 모멘텀 지도 · "
              "섹터별 1·2·3위 종목 · 주간 수익률 · 주별 주도섹터 변화)을 A4 PDF로 만듭니다.")
     if st.button("PDF 만들기", type="primary"):
         with st.spinner("PDF 만드는 중…"):
-            st.session_state.pdf = build_pdf(res, idx, note=f"{weighting} · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}")
+            st.session_state.pdf = build_pdf(res, idx, note=f"{weighting} · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}",
+                                             sugg=sugg_on if custom else None)
             st.session_state.pdf_name = f"주도섹터_{res['last_day']:%Y%m%d}.pdf"
     if st.session_state.get("pdf"):
         st.download_button("⬇️ PDF 받기", st.session_state.pdf, st.session_state.pdf_name,
@@ -454,3 +567,13 @@ with tab4:
                "텔레그램 리포트도 저장소의 sectors.csv를 씁니다.")
     if missing:
         st.warning("상장목록에서 못 찾은 종목: " + ", ".join(missing))
+
+    st.divider()
+    st.subheader("후보 섹터표 (추가 제안 점검용)")
+    edc = st.data_editor(st.session_state.cands, num_rows="dynamic", use_container_width=True,
+                         height=360, key="cand_editor")
+    d1, d2 = st.columns(2)
+    if d1.button("후보 적용"):
+        st.session_state.cands = edc.dropna(how="all"); st.rerun()
+    d2.download_button("candidates.csv 받기", edc.to_csv(index=False).encode("utf-8-sig"),
+                       "candidates.csv", "text/csv")

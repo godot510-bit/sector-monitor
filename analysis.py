@@ -1,4 +1,5 @@
 """주도섹터 모니터 — 앱·PDF·텔레그램이 같이 쓰는 분석 묶음"""
+import numpy as np
 import pandas as pd
 
 
@@ -77,3 +78,67 @@ def sector_stocks(res, sec):
 
 def badge(rank):
     return {1: "🥇 1위", 2: "🥈 2위"}.get(rank, f"{rank}위")
+
+
+# ───────────── 추가 제안: 후보 섹터 · 분류 밖 급등 종목 ─────────────
+def suggest_sectors(base, cand, close, vol, anchor="FRI", drop_partial_after=None, top_n=5):
+    """후보 섹터를 기본 섹터와 같은 잣대로 점수 매겨, 순위권에 들면 '추가 제안'.
+    반환: 후보 섹터 표 (통합순위, 점수, 1주, 4주, 변화, 이유, 강세종목, 제안)"""
+    if cand is None or cand.empty:
+        return pd.DataFrame()
+    combo = pd.concat([base, cand], ignore_index=True)
+    wc, wa = to_weekly(close, vol, drop_partial_after=drop_partial_after, anchor=anchor)
+    sm = stock_metrics(wc, wa, 0)
+    t = sector_table(combo, sm)
+    p = sector_table(combo, stock_metrics(wc, wa, 1))
+    t["전주순위"] = p["순위"].reindex(t.index)
+    t["변화"] = t["전주순위"] - t["순위"]
+    stocks = stock_strength(combo.merge(sm, left_on="code", right_index=True, how="left"))
+    out = t[t.index.isin(set(cand["섹터"]))].copy()
+
+    def reason(r):
+        if r["순위"] <= top_n:
+            return f"TOP{top_n} 진입권"
+        if r["순위"] <= 10 and pd.notna(r["변화"]) and r["변화"] >= 5:
+            return f"급상승 ▲{int(r['변화'])}"
+        return ""
+
+    out["이유"] = out.apply(reason, axis=1)
+    out["제안"] = out["이유"] != ""
+    out.loc[out[out["제안"]].index[5:], "제안"] = False   # 많아도 5개까지
+    out["강세종목"] = [
+        ", ".join(f"{x['종목명']} {x['r1w']:+.1f}%" for _, x in
+                  stocks[stocks["섹터"] == s].sort_values("강도순위").head(2).iterrows())
+        for s in out.index]
+    out["통합수"] = len(t)
+    return out
+
+
+def missing_universe(listing, covered_codes, min_cap=3000):
+    """분류(기본+후보)에 없는 시총 min_cap억 이상 보통주"""
+    d = listing[listing["marcap"] >= min_cap]
+    d = d[~d["code"].isin(set(covered_codes))]
+    d = d[~d["name"].str.contains(r"스팩|리츠|우$|우B$|우\(전환\)$|[0-9]우$", regex=True, na=False)]
+    return d
+
+
+def missing_stocks(universe, close, industry=None, combo=None, top=15):
+    """분류 밖 급등 종목: 최근 5거래일 상승률 상위. industry(code→업종)로 들어갈 섹터를 제안."""
+    cols = [c for c in universe["code"] if c in close.columns]
+    if not cols:
+        return pd.DataFrame()
+    c = close[cols].ffill()
+    df = universe.set_index("code").loc[cols, ["name", "marcap", "price", "chg"]].copy()
+    df["r5d"] = (c.iloc[-1] / c.iloc[-6] - 1) * 100 if len(c) > 6 else np.nan
+    df["r20d"] = (c.iloc[-1] / c.iloc[-21] - 1) * 100 if len(c) > 21 else np.nan
+    df = df.sort_values("r5d", ascending=False).head(top)
+    df["업종"] = ""
+    df["제안섹터"] = ""
+    if industry is not None and len(industry):
+        ind = industry.drop_duplicates("code").set_index("code")["업종"]
+        df["업종"] = ind.reindex(df.index).fillna("")
+        if combo is not None and len(combo):
+            m = combo.assign(업종=combo["code"].map(ind)).dropna(subset=["업종"])
+            best = m.groupby("업종")["섹터"].agg(lambda s: s.value_counts().index[0])
+            df["제안섹터"] = df["업종"].map(best).fillna("")
+    return df.reset_index().rename(columns={"index": "code"})

@@ -118,6 +118,14 @@ def krx_sectors():
     return pd.DataFrame({"섹터": df["Sector"].map(_short), "code": df["code"]}).drop_duplicates()
 
 
+def krx_industry():
+    """code → 거래소 업종명 (분류 밖 종목의 섹터 제안용)"""
+    try:
+        return krx_sectors().rename(columns={"섹터": "업종"})
+    except Exception:
+        return pd.DataFrame(columns=["업종", "code"])
+
+
 def load_sectors_auto():
     """(업종표, 출처, 메모) — 네이버 업종 → KRX 업종 순으로 시도"""
     try:
