@@ -1,0 +1,102 @@
+"""주도섹터 모니터 — 계산 로직 (스트림릿과 분리)"""
+import numpy as np
+import pandas as pd
+
+# 점수 가중치 (합계 1.0)
+WEIGHTS = {"r1w": 0.25, "r4w": 0.25, "r12w": 0.15, "breadth": 0.20, "amt": 0.15}
+
+
+def norm(s):
+    return str(s).replace(" ", "").upper()
+
+
+def match_codes(sectors: pd.DataFrame, listing: pd.DataFrame):
+    """섹터표(섹터, 종목명)를 상장목록과 이름으로 맞춰 코드를 붙인다."""
+    lk = listing.assign(_k=listing["name"].map(norm)).drop_duplicates("_k").set_index("_k")
+    rows, missing = [], []
+    for _, r in sectors.iterrows():
+        sec, nm = str(r["섹터"]).strip(), str(r["종목명"]).strip()
+        if not sec or not nm or nm == "nan":
+            continue
+        k = norm(nm)
+        if k in lk.index:
+            x = lk.loc[k]
+            rows.append({"섹터": sec, "종목명": x["name"], "code": x["code"],
+                         "시장": x.get("market", ""), "시총": x.get("marcap", np.nan)})
+        else:
+            missing.append(f"{sec} · {nm}")
+    return pd.DataFrame(rows), missing
+
+
+def to_weekly(close: pd.DataFrame, volume: pd.DataFrame, drop_partial_after=None):
+    wc = close.resample("W-FRI").last()
+    wa = (close * volume).resample("W-FRI").sum()
+    wc = wc.dropna(how="all")
+    wa = wa.loc[wc.index]
+    if drop_partial_after is not None and len(wc) and wc.index[-1] > pd.Timestamp(drop_partial_after):
+        wc, wa = wc.iloc[:-1], wa.iloc[:-1]
+    return wc, wa
+
+
+def stock_metrics(wc: pd.DataFrame, wa: pd.DataFrame, k: int = 0) -> pd.DataFrame:
+    """k주 전 시점 기준 종목별 지표."""
+    if k:
+        wc, wa = wc.iloc[:-k], wa.iloc[:-k]
+    last = wc.iloc[-1]
+
+    def ret(n):
+        return (last / wc.iloc[-1 - n] - 1) * 100 if len(wc) > n else pd.Series(np.nan, index=wc.columns)
+
+    ma13, ma20, ma26, ma52 = (wc.rolling(n, min_periods=n).mean().iloc[-1] for n in (13, 20, 26, 52))
+    hi52 = wc.rolling(52, min_periods=20).max().iloc[-1]
+    base_amt = wa.iloc[-11:-1].replace(0, np.nan).mean()
+    return pd.DataFrame({
+        "r1w": ret(1), "r4w": ret(4), "r12w": ret(12),
+        "above20": (last > ma20).where(ma20.notna()),
+        "aligned": ((last > ma13) & (ma13 > ma26) & (ma26 > ma52)).where(ma52.notna()),
+        "hi52": (last / hi52 * 100),
+        "amt": wa.iloc[-1] / base_amt,
+    })
+
+
+def sector_table(members: pd.DataFrame, sm: pd.DataFrame) -> pd.DataFrame:
+    df = members.merge(sm, left_on="code", right_index=True, how="inner")
+    g = df.groupby("섹터")
+    out = pd.DataFrame({
+        "종목수": g.size(),
+        "r1w": g["r1w"].mean(),
+        "r4w": g["r4w"].mean(),
+        "r12w": g["r12w"].mean(),
+        "breadth": g["above20"].apply(lambda s: s.astype(float).mean() * 100),
+        "aligned": g["aligned"].apply(lambda s: s.astype(float).mean() * 100),
+        "hi52": g["hi52"].mean(),
+        "amt": g["amt"].median(),
+        "up1w": g["r1w"].apply(lambda s: (s > 0).mean() * 100),
+    })
+    pct = pd.DataFrame({c: out[c].rank(pct=True) for c in WEIGHTS})
+    out["점수"] = sum(pct[c].fillna(0.5) * w for c, w in WEIGHTS.items()) * 100
+    out["순위"] = out["점수"].rank(ascending=False, method="min").astype(int)
+    return out.sort_values("점수", ascending=False)
+
+
+def weekly_sector_returns(members: pd.DataFrame, wc: pd.DataFrame, weeks: int = 12) -> pd.DataFrame:
+    """섹터별 주간 수익률(동일가중) — 행: 주, 열: 섹터"""
+    wr = wc.pct_change() * 100
+    cols = {}
+    for sec, g in members.groupby("섹터"):
+        c = [x for x in g["code"] if x in wr.columns]
+        if c:
+            cols[sec] = wr[c].mean(axis=1)
+    return pd.DataFrame(cols).iloc[-weeks:]
+
+
+def leader_history(members, wc, wa, weeks=8, top=3):
+    """최근 n주 동안 매주 점수 상위 섹터"""
+    rows = []
+    for k in range(weeks - 1, -1, -1):
+        if len(wc) - k < 15:
+            continue
+        t = sector_table(members, stock_metrics(wc, wa, k))
+        rows.append({"주": wc.index[-1 - k].strftime("%m/%d"),
+                     **{f"{i + 1}위": f"{s} ({t.loc[s, '점수']:.0f})" for i, s in enumerate(t.index[:top])}})
+    return pd.DataFrame(rows)
