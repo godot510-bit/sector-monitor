@@ -346,29 +346,35 @@ def _mini_table(head, rows, widths):
             + "".join(rows) + "</table>")
 
 
+def _stock_line(icon, x, extra):
+    pr = "" if pd.isna(x.get("price")) else f'{x["price"]:,.0f}원 '
+    ch = "" if pd.isna(x.get("chg")) else c(x["chg"], "{:+.2f}%")
+    return (f'<div class="m-st" style="padding:6px 2px"><div class="l1" style="font-size:14px">'
+            f'<span>{icon} {x["종목명"]}</span><span>{pr}{ch}</span></div>'
+            f'<div class="l2">{extra}</div></div>')
+
+
 def top3_html(sec):
-    """TOP 카드 안: 섹터 1·2·3위 종목의 1·4·12·26·52주 수익률"""
-    d = sector_stocks(res, sec).head(3)
-    rows = [f'<tr class="{ {1: "g1", 2: "g2"}.get(int(x["강도순위"]), "") }"><td class="l">'
-            f'{ {1: "🥇", 2: "🥈", 3: "🥉"}.get(int(x["강도순위"]), "") }</td><td class="l">{x["종목명"]}</td>'
-            + "".join(f'<td>{c(x[k])}</td>' for k in ("r1w", "r4w", "r12w", "r26w", "r52w")) + "</tr>"
-            for _, x in d.iterrows()]
-    return _mini_table(["", "종목", "1주", "4주", "12주", "26주", "52주"], rows, [7, 28, 13, 13, 13, 13, 13])
+    """TOP 카드 안: 섹터 1·2·3위 종목 — 현재가 + 1·4·12·26·52주"""
+    out = ""
+    for _, x in sector_stocks(res, sec).head(3).iterrows():
+        icon = {1: "🥇", 2: "🥈", 3: "🥉"}.get(int(x["강도순위"]), "")
+        out += _stock_line(icon, x, " · ".join(f"{n} {c(x[k])}" for n, k in
+                                              (("1주", "r1w"), ("4주", "r4w"), ("12주", "r12w"),
+                                               ("26주", "r26w"), ("52주", "r52w"))))
+    return f'<div style="margin-top:6px">{out}</div>'
 
 
 def picks_html(d):
     """향후 주도 가능성 섹터의 예상 종목 5개"""
     if d is None or not len(d):
         return ""
-    rows = []
+    out = ""
     for i, (_, x) in enumerate(d.iterrows(), 1):
-        flag = ("정배열" if x["aligned"] == True else "20주↑" if x["above20"] == True else "")
-        pr = "-" if pd.isna(x.get("price")) else f"{x['price']:,.0f}"
-        rows.append(f'<tr><td class="l">{i}</td><td class="l">{x["종목명"]}</td><td>{pr}</td>'
-                    f'<td>{c(x["r1w"])}</td><td>{c(x["r4w"])}</td><td>{c(x["r12w"])}</td>'
-                    f'<td>{x["amt"]:.1f}배</td><td>{flag}</td></tr>')
-    return _mini_table(["", "예상 종목", "현재가", "1주", "4주", "12주", "거래", "추세"], rows,
-                       [5, 25, 13, 11, 11, 12, 10, 13])
+        flag = (" · 정배열" if x["aligned"] == True else " · 20주선↑" if x["above20"] == True else "")
+        out += _stock_line(f"{i}.", x, f'1주 {c(x["r1w"])} · 4주 {c(x["r4w"])} · 12주 {c(x["r12w"])} · '
+                                       f'거래대금 {x["amt"]:.1f}배{flag}')
+    return f'<div style="margin-top:6px;font-size:12px;opacity:.75">예상 종목</div>{out}'
 
 
 with tab_all:
