@@ -15,7 +15,7 @@ SECTOR_FILE = Path(__file__).parent / "sectors.csv"
 UP, DN = "#e5484d", "#3b82f6"   # 한국식: 상승 빨강, 하락 파랑
 
 load_listing = st.cache_data(ttl=60 * 60 * 12, show_spinner=False)(data.load_listing)
-load_upjong = st.cache_data(ttl=60 * 60 * 24, show_spinner=False)(data.naver_upjong)
+load_upjong = st.cache_data(ttl=60 * 60 * 24, show_spinner=False)(data.load_sectors_auto)
 load_prices = st.cache_data(ttl=60 * 60 * 6, show_spinner=False)(data.load_prices)
 load_index = st.cache_data(ttl=60 * 60 * 6, show_spinner=False)(data.load_index)
 
@@ -39,8 +39,9 @@ with st.sidebar:
                              help="켜면 지난주 금요일 마감 기준으로 봅니다 (주초 점검용).")
     top_n = st.slider("주도섹터로 볼 상위 개수", 3, 8, 5)
     st.divider()
-    mode = st.radio("섹터 분류", ["네이버 업종 (자동)", "내 섹터표"],
-                    help="네이버 증권 ‘업종별 시세’와 같은 분류. 내 섹터표는 ‘섹터 편집’ 탭에서 고칩니다.")
+    mode = st.radio("섹터 분류", ["업종 자동 (네이버→KRX)", "내 섹터표"],
+                    help="네이버 증권 업종 분류를 먼저 쓰고, 막히면 거래소(KRX) 업종 분류를 씁니다. "
+                         "내 섹터표는 ‘섹터 편집’ 탭에서 고칩니다.")
     weighting = st.radio("계산 방식", ["시총가중", "동일가중"], horizontal=True,
                          help="시총가중 = 큰 종목이 더 크게 반영 (네이버 업종 등락률과 같은 방식)")
     min_cap = st.select_slider("최소 시총(억)", [0, 300, 500, 1000, 2000, 3000, 5000], value=1000)
@@ -56,13 +57,16 @@ st.title("📊 주도섹터 모니터")
 start = (date.today() - timedelta(days=540)).isoformat()
 with st.spinner("상장목록 불러오는 중…"):
     listing = load_listing()
-upjong = None
-if mode.startswith("네이버"):
-    try:
-        with st.spinner("네이버 업종 분류 불러오는 중…"):
-            upjong = load_upjong()
-    except Exception as e:
-        st.warning(f"네이버 업종을 불러오지 못해 내 섹터표로 봅니다. ({e})")
+upjong, src = None, "내 섹터표"
+if mode.startswith("업종"):
+    with st.spinner("업종 분류 불러오는 중…"):
+        upjong, src_auto, note = load_upjong()
+    if upjong is None:
+        st.warning(f"업종 분류를 불러오지 못해 내 섹터표로 봅니다. ({note})")
+    else:
+        src = src_auto
+        if note:
+            st.caption(f"ℹ️ {src}로 표시 중 · {note[:120]}")
 members, missing = build_universe(listing, upjong, st.session_state.sectors, min_cap=min_cap,
                                   max_per=max_per, weighted=weighting == "시총가중")
 if members.empty:
@@ -86,7 +90,7 @@ now, base = res["now"], res["base"]
 
 MANY = len(now) > 25   # 업종이 많으면 일부 화면은 상위만
 st.caption(f"기준 주: {base:%Y-%m-%d} (금) 마감" + ("" if base.date() <= date.today() else " · 진행 중")
-           + f" · {'네이버 업종' if upjong is not None else '내 섹터표'} {len(now)}개 · 종목 {members['code'].nunique()}개"
+           + f" · {src} {len(now)}개 · 종목 {members['code'].nunique()}개"
            + f" · {weighting} · 시총 {min_cap:,}억↑ · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}")
 
 idx = {}

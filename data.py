@@ -33,6 +33,11 @@ def _get(url):
     return r.content.decode("euc-kr", errors="replace")
 
 
+def _brief(html):
+    t = TAG.sub(" ", html)
+    return f"응답 {len(html):,}자 · {' '.join(t.split())[:80]}"
+
+
 def _section(html, cls):
     """본문 표만 잘라냄 (옆의 '인기 검색 종목' 링크 섞임 방지)"""
     i = html.find(f'class="{cls}"')
@@ -45,7 +50,10 @@ def _section(html, cls):
 # ───────────── 네이버: 시가총액 순위 (전 종목) ─────────────
 def parse_market_sum(html):
     rows = []
-    for tr in _section(html, "type_2").split("<tr")[1:]:
+    sec = _section(html, "type_2")
+    if not ITEM.search(sec):
+        sec = html
+    for tr in sec.split("<tr")[1:]:
         m = ITEM.search(tr)
         if not m:
             continue
@@ -62,9 +70,11 @@ def naver_market_sum():
     def pages(sosok):
         out, seen = [], set()
         for page in range(1, 80):
-            rows = parse_market_sum(_get(f"{NAVER}/sise/sise_market_sum.naver?sosok={sosok}&page={page}"))
-            rows = [r for r in rows if r["code"] not in seen]
+            html = _get(f"{NAVER}/sise/sise_market_sum.naver?sosok={sosok}&page={page}")
+            rows = [r for r in parse_market_sum(html) if r["code"] not in seen]
             if not rows:
+                if page == 1:
+                    raise RuntimeError("네이버 시가총액 페이지를 읽지 못함 — " + _brief(html))
                 break
             seen.update(r["code"] for r in rows)
             out += rows
@@ -79,21 +89,53 @@ def naver_market_sum():
 
 
 # ───────────── 네이버: 업종 분류 ─────────────
+UPJ = re.compile(r'sise_group_detail\.naver\?type=upjong&(?:amp;)?no=(\d+)["\'][^>]*>(.*?)</a>', re.S)
+
+
 def parse_upjong_list(html):
-    sec = _section(html, "type_1")
-    return [(no, TAG.sub("", nm).strip())
-            for no, nm in re.findall(r'sise_group_detail\.naver\?type=upjong&(?:amp;)?no=(\d+)"[^>]*>(.*?)</a>', sec)]
+    found = UPJ.findall(_section(html, "type_1")) or UPJ.findall(html)
+    out, seen = [], set()
+    for no, nm in found:
+        nm = TAG.sub("", nm).strip()
+        if nm and no not in seen:
+            seen.add(no); out.append((no, nm))
+    return out
 
 
 def parse_upjong_detail(html):
     return [code for code, _ in ITEM.findall(_section(html, "type_5"))]
 
 
+def _short(s):
+    s = re.sub(r"\s*제조업$", "", str(s).strip())
+    return re.sub(r"업$", "", s)
+
+
+def krx_sectors():
+    """거래소(KRX) 업종 분류 (섹터, code) — 해외 서버에서도 됨"""
+    df = fdr.StockListing("KRX-DESC").rename(columns={"Code": "code"})
+    df = df[df["Sector"].notna() & (df["Sector"].astype(str).str.strip() != "")]
+    return pd.DataFrame({"섹터": df["Sector"].map(_short), "code": df["code"]}).drop_duplicates()
+
+
+def load_sectors_auto():
+    """(업종표, 출처, 메모) — 네이버 업종 → KRX 업종 순으로 시도"""
+    try:
+        return naver_upjong(), "네이버 업종", ""
+    except Exception as e:
+        note = f"네이버 실패: {e}"
+    try:
+        return krx_sectors(), "KRX 업종", note
+    except Exception as e:
+        return None, "", note + f" / KRX 실패: {e}"
+
+
 def naver_upjong():
     """업종(섹터) ↔ 종목코드 (섹터, code)"""
-    groups = parse_upjong_list(_get(f"{NAVER}/sise/sise_group.naver?type=upjong"))
+    html = _get(f"{NAVER}/sise/sise_group.naver?type=upjong")
+    groups = parse_upjong_list(html)
     if not groups:
-        raise RuntimeError("네이버 업종 목록이 비어 있음")
+        raise RuntimeError("네이버 업종 목록이 비어 있음 — " + _brief(html))
 
     def one(g):
         no, nm = g
@@ -104,23 +146,34 @@ def naver_upjong():
 
     with ThreadPoolExecutor(8) as ex:
         rows = [r for part in ex.map(one, groups) for r in part]
+    if not rows:
+        raise RuntimeError("네이버 업종 종목이 비어 있음")
     return pd.DataFrame(rows, columns=["섹터", "code"]).drop_duplicates()
 
 
 # ───────────── 상장목록 (네이버 → FDR 순으로 시도) ─────────────
+LISTING_NOTE = {"source": "", "note": ""}
+
+
 def load_listing() -> pd.DataFrame:
-    """code, name, market, price, chg, marcap(억)"""
+    """code, name, market, price, chg, marcap(억) — 네이버 → KRX → KRX-DESC 순"""
     try:
-        return naver_market_sum()
-    except Exception:
-        pass
+        df = naver_market_sum()
+        LISTING_NOTE.update(source="네이버", note="")
+        return df
+    except Exception as e:
+        LISTING_NOTE.update(note=f"네이버 실패: {e}")
     try:
         df = fdr.StockListing("KRX").rename(columns={"Code": "code", "Name": "name", "Market": "market",
                                                       "Close": "price", "ChagesRatio": "chg"})
-        df["marcap"] = df["Marcap"] / 1e8
+        df["marcap"] = pd.to_numeric(df["Marcap"], errors="coerce") / 1e8
+        LISTING_NOTE["source"] = "KRX"
     except Exception:
         df = fdr.StockListing("KRX-DESC").rename(columns={"Code": "code", "Name": "name", "Market": "market"})
         df["price"] = df["chg"] = df["marcap"] = np.nan
+        LISTING_NOTE["source"] = "KRX-DESC"
+    for col in ("price", "chg", "marcap"):   # 글자로 들어오는 경우 숫자로
+        df[col] = pd.to_numeric(df[col].astype(str).str.replace(",", "").str.replace("%", ""), errors="coerce")
     return df[["code", "name", "market", "price", "chg", "marcap"]]
 
 

@@ -31,12 +31,12 @@ def build():
     start = (date.today() - timedelta(days=540)).isoformat()
     listing = data.load_listing()
     sectors = pd.read_csv(Path(__file__).parent / "sectors.csv", dtype=str)
-    upjong = None
-    if os.environ.get("SECTOR_MODE", "naver") == "naver":
-        try:
-            upjong = data.naver_upjong()
-        except Exception as e:
-            print("네이버 업종 실패, 내 섹터표 사용:", e)
+    print("상장목록 출처:", data.LISTING_NOTE)
+    upjong, src = None, "내 섹터표"
+    if os.environ.get("SECTOR_MODE", "auto") != "custom":
+        upjong, src, note = data.load_sectors_auto()
+        print("업종 분류:", src or "없음(내 섹터표 사용)", note)
+        src = src or "내 섹터표"
     members, _ = build_universe(listing, upjong, sectors, min_cap=int(os.environ.get("MIN_CAP", 1000)))
     codes = tuple(sorted(members["code"].unique()))
     close, vol = data.load_prices(codes, start)
@@ -58,7 +58,7 @@ def build():
             idx[nm] = (s.iloc[-1], (s.iloc[-1] / s.iloc[-2] - 1) * 100)
 
     d0 = res["last_day"]
-    L = [f"📊 <b>주도섹터 모니터</b>  {d0:%m/%d}({WD[d0.weekday()]}) 마감"]
+    L = [f"📊 <b>주도섹터 모니터</b>  {d0:%m/%d}({WD[d0.weekday()]}) 마감 · {src}"]
     for nm, (v, ch) in idx.items():
         L.append(f"{nm} {v:,.2f} {pct(ch, 2)}")
 
@@ -72,7 +72,8 @@ def build():
         best = sector_stocks(res, sec).sort_values("강도순위").head(2)
         for _, x in best.iterrows():
             medal = "🥇" if x["강도순위"] == 1 else "🥈"
-            L.append(f"   {medal} {html.escape(x['종목명'])} {x['price']:,.0f}원 · 1주 {x['r1w']:+.1f}% · 4주 {x['r4w']:+.1f}%")
+            price = f"{x['price']:,.0f}원 · " if pd.notna(x["price"]) else ""
+            L.append(f"   {medal} {html.escape(x['종목명'])} {price}1주 {x['r1w']:+.1f}% · 4주 {x['r4w']:+.1f}%")
 
     L.append("\n🔥 <b>마감일 강했던 섹터</b>")
     for sec, v in now["1일"].sort_values(ascending=False).head(3).items():
