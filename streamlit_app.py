@@ -7,13 +7,14 @@ import plotly.express as px
 import streamlit as st
 
 import data
-from analysis import (badge, build_universe, compute, missing_stocks, missing_universe, sector_stocks,
-                      suggest_sectors)
+from analysis import (badge, build_universe, compute, load_promoted, missing_stocks, missing_universe,
+                      recent_promoted, sector_stocks, suggest_sectors)
 from pdf_report import build_pdf, fig_bytes, heat_png, momentum_png
 
 st.set_page_config(page_title="주도섹터 모니터", page_icon="📊", layout="wide")
 SECTOR_FILE = Path(__file__).parent / "sectors.csv"
 CAND_FILE = Path(__file__).parent / "candidates.csv"
+RECENT = recent_promoted(load_promoted(Path(__file__).parent / "promoted.csv"))   # 최근 2주 편입 섹터
 UP, DN = "#e5484d", "#3b82f6"   # 한국식: 상승 빨강, 하락 파랑
 
 load_listing = st.cache_data(ttl=60 * 60 * 12, show_spinner=False)(data.load_listing)
@@ -100,6 +101,7 @@ quotes["chg"] = quotes["chg"].fillna((close.pct_change(fill_method=None).iloc[-1
 
 res = compute(members, close, vol, quotes, anchor="FRI",
               drop_partial_after=date.today() if drop_partial else None, top_n=top_n)
+res["recent"] = RECENT
 sugg = suggest_sectors(members, cand_members, close, vol, anchor="FRI",
                        drop_partial_after=date.today() if drop_partial else None, top_n=top_n) \
     if custom and len(cand_members) else pd.DataFrame()
@@ -134,6 +136,11 @@ def arrow(v):
     if pd.isna(v) or v == 0:
         return "–"
     return f'<span style="color:{UP}">▲{int(v)}</span>' if v > 0 else f'<span style="color:{DN}">▼{int(-v)}</span>'
+
+
+def tag_new(sec):
+    return (' <span style="font-size:11px;padding:1px 5px;border-radius:6px;background:rgba(245,166,35,.25)">'
+            '🧩추가</span>') if sec in RECENT else ""
 
 
 def leaders_list():
@@ -209,7 +216,7 @@ def ranking_html(limit=None):
             '<th>1주</th><th>4주</th><th>12주</th><th>20주↑</th><th>정배열</th><th>고점대비</th><th>거래대금</th>'
             '<th>종목</th></tr>')
     body = "".join(
-        f'<tr class="{"top" if r["순위"] <= top_n else ""}"><td>{int(r["순위"])}</td><td class="l">{sec}</td>'
+        f'<tr class="{"top" if r["순위"] <= top_n else ""}"><td>{int(r["순위"])}</td><td class="l">{sec}{"🧩" if sec in RECENT else ""}</td>'
         f'<td class="l">{r["점수"]:.0f}<span class="bar" style="width:{r["점수"] * 0.45:.0f}%"></span></td>'
         f'<td>{arrow(r["변화"])}</td><td>{c(r["1일"])}</td><td>{c(r["r1w"])}</td><td>{c(r["r4w"])}</td>'
         f'<td>{c(r["r12w"])}</td><td>{r["breadth"]:.0f}%</td><td>{r["aligned"]:.0f}%</td>'
@@ -238,10 +245,13 @@ def stock_cards(sec):
 
 def sugg_html():
     if not len(sugg_on):
-        return '<div class="m-sub">이번 주는 기본 섹터를 넘어서는 후보 섹터가 없습니다.</div>'
+        new = ", ".join(f"{k}({v[5:]})" for k, v in RECENT.items())
+        return ('<div class="m-sub">지금은 새로 편입할 후보 섹터가 없습니다.'
+                + (f' 최근 편입: {new}' if new else "") + '</div>')
     return "".join(
         f'<div class="m-card" style="border-color:rgba(245,166,35,.6)"><div class="m-top">🧩 {s} '
-        f'<span style="font-size:13px;opacity:.75">{r["이유"]} · 통합 {int(r["순위"])}위/{int(r["통합수"])}</span></div>'
+        f'<span style="font-size:13px;opacity:.75">{r["이유"]} · 통합 {int(r["순위"])}위/{int(r["통합수"])} · '
+        f'다음 06시 리포트 때 자동 편입</span></div>'
         f'<div class="m-sub">1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 20주선 위 {r["breadth"]:.0f}% · '
         f'거래대금 {r["amt"]:.1f}배<br>강세: {r["강세종목"]}</div></div>' for s, r in sugg_on.iterrows())
 
@@ -257,7 +267,7 @@ with tab_m:
     st.markdown(f'<div class="m-h">🏆 주도섹터 TOP {top_n}</div>', unsafe_allow_html=True)
     for sec, r, tag, lead in leaders_list():
         st.markdown(
-            f'<div class="m-card"><div class="m-top">{int(r["순위"])}. {sec} '
+            f'<div class="m-card"><div class="m-top">{int(r["순위"])}. {sec}{tag_new(sec)} '
             f'<span style="font-size:13px;opacity:.7">{r["점수"]:.0f}점 · {tag}</span></div>'
             f'<div class="m-sub">1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 12주 {c(r["r12w"])}<br>'
             f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배<br>'
@@ -269,7 +279,7 @@ with tab_m:
     def m_rows(df):
         return "".join(
             f'<div class="m-row"><span class="rk">{int(r["순위"])}</span>'
-            f'<span class="nm">{sec} <span style="opacity:.6;font-weight:400">{r["점수"]:.0f}</span></span>'
+            f'<span class="nm">{sec}{tag_new(sec)} <span style="opacity:.6;font-weight:400">{r["점수"]:.0f}</span></span>'
             f'<span class="v">{c(r["r1w"])}</span><span class="v">{c(r["r4w"])}</span>'
             f'<span class="ch">{arrow(r["변화"])}</span></div>' for sec, r in df.iterrows())
 
@@ -344,7 +354,7 @@ with tab_all:
     st.markdown(f'<div class="ov-h">1. 이번 주 주도섹터 TOP {top_n}</div>', unsafe_allow_html=True)
     for sec, r, tag, lead in leaders_list():
         st.markdown(
-            f'<div class="m-card"><div class="m-top">{int(r["순위"])}. {sec} '
+            f'<div class="m-card"><div class="m-top">{int(r["순위"])}. {sec}{tag_new(sec)} '
             f'<span style="font-size:13px;opacity:.7">{r["점수"]:.0f}점 · {tag}</span></div>'
             f'<div class="m-sub">1일 {c(r["1일"])} · 1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 12주 {c(r["r12w"])}<br>'
             f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배</div></div>',

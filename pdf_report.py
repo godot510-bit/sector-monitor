@@ -170,6 +170,7 @@ def heat_png(heat, order):
 def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
     S = _styles()
     now, top_n = res["now"], res["top_n"]
+    recent = res.get("recent", {})
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm,
                             topMargin=12 * mm, bottomMargin=12 * mm,
@@ -194,7 +195,8 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
         lead = " · ".join(f"<b>{'①②'[int(x['강도순위']) - 1]} {x['종목명']}</b> 4주 {_cp(x['r4w'])}"
                           for _, x in best.iterrows())
         E.append(Paragraph(
-            f"<b>{int(r['순위'])}. {sec}</b>  <font color='#666666'>{r['점수']:.0f}점 · {tag}</font><br/>"
+            f"<b>{int(r['순위'])}. {sec}</b>{' <font color=\'#e8a33d\'>[추가]</font>' if sec in recent else ''}  "
+            f"<font color='#666666'>{r['점수']:.0f}점 · {tag}</font><br/>"
             f"1일 {_cp(r['1일'])} · 1주 {_cp(r['r1w'])} · 4주 {_cp(r['r4w'])} · 12주 {_cp(r['r12w'])} · "
             f"20주선 위 {r['breadth']:.0f}% · 정배열 {r['aligned']:.0f}% · 거래대금 {r['amt']:.1f}배<br/>"
             f"강세 종목: {lead}", S["body"]))
@@ -205,7 +207,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
     rows = [["#", "섹터", "점수", "변화", "1일", "1주", "4주", "12주", "20주↑", "정배열", "고점대비", "거래대금"]]
     for sec, r in now.head(10).iterrows():
         ch = r["변화"]
-        rows.append([int(r["순위"]), sec, f"{r['점수']:.0f}",
+        rows.append([int(r["순위"]), sec + (" (추가)" if sec in recent else ""), f"{r['점수']:.0f}",
                      "" if pd.isna(ch) or ch == 0 else (f"▲{int(ch)}" if ch > 0 else f"▼{int(-ch)}"),
                      _p(r["1일"]), _p(r["r1w"]), _p(r["r4w"]), _p(r["r12w"]),
                      f"{r['breadth']:.0f}%", f"{r['aligned']:.0f}%", _p(r["dd52"], "{:.0f}%"), f"{r['amt']:.1f}배"])
@@ -270,7 +272,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
 
     # 7. 추가 제안 섹터 / 분류 밖 급등 종목
     if sugg is not None:
-        E.append(Paragraph("7. 추가 제안 섹터", S["h"]))
+        E.append(Paragraph("7. 추가 제안 섹터 (기본 섹터로 자동 편입)", S["h"]))
         if len(sugg):
             rows = [["후보 섹터", "이유", "통합순위", "1주", "4주", "20주↑", "거래대금", "강세 종목"]]
             for sec, r in sugg.iterrows():

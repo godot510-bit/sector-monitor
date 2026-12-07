@@ -142,3 +142,37 @@ def missing_stocks(universe, close, industry=None, combo=None, top=15):
             best = m.groupby("업종")["섹터"].agg(lambda s: s.value_counts().index[0])
             df["제안섹터"] = df["업종"].map(best).fillna("")
     return df.reset_index().rename(columns={"index": "code"})
+
+
+# ───────────── 추가 제안 → 기본 섹터 자동 편입 ─────────────
+PROMOTED_COLS = ["섹터", "편입일", "이유"]
+
+
+def load_promoted(path):
+    try:
+        return pd.read_csv(path, dtype=str)
+    except Exception:
+        return pd.DataFrame(columns=PROMOTED_COLS)
+
+
+def recent_promoted(promoted, days=14, today=None):
+    """최근 days일 안에 편입된 섹터 → {섹터: 편입일}"""
+    if promoted is None or promoted.empty:
+        return {}
+    today = pd.Timestamp(today or pd.Timestamp.now(tz="Asia/Seoul").date())
+    d = promoted.assign(_d=pd.to_datetime(promoted["편입일"], errors="coerce"))
+    d = d[d["_d"] >= today - pd.Timedelta(days=days)]
+    return dict(zip(d["섹터"], d["편입일"]))
+
+
+def promote_sectors(names, sectors, cands, promoted, reasons, today):
+    """후보 섹터(names)를 기본 섹터표로 옮긴다 → (sectors, cands, promoted)"""
+    names = [n for n in names if n in set(cands["섹터"]) and n not in set(sectors["섹터"])]
+    if not names:
+        return sectors, cands, promoted
+    rows = cands[cands["섹터"].isin(names)]
+    sectors = pd.concat([sectors, rows], ignore_index=True)
+    cands = cands[~cands["섹터"].isin(names)].reset_index(drop=True)
+    promoted = pd.concat([promoted, pd.DataFrame(
+        {"섹터": names, "편입일": str(today), "이유": [reasons.get(n, "") for n in names]})], ignore_index=True)
+    return sectors, cands, promoted

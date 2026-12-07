@@ -13,8 +13,10 @@ import pandas as pd
 import requests
 
 import data
-from analysis import (build_universe, compute, missing_stocks, missing_universe, sector_stocks,
-                      suggest_sectors)
+from analysis import (build_universe, compute, load_promoted, missing_stocks, missing_universe,
+                      promote_sectors, recent_promoted, sector_stocks, suggest_sectors)
+
+HERE = Path(__file__).parent
 from pdf_report import build_pdf
 
 TOP = 5
@@ -58,11 +60,26 @@ def build():
     quotes["chg"] = quotes["chg"].fillna((close.pct_change(fill_method=None).iloc[-1] * 100).reindex(quotes.index))
 
     # 마지막 거래일 기준 주봉 → 1주 = 최근 5거래일
-    res = compute(members, close, vol, quotes, anchor="LAST", top_n=TOP)
-    now = res["now"]
+    # 추가 제안 → 기본 섹터 자동 편입 (sectors.csv · candidates.csv · promoted.csv 갱신)
     sugg = suggest_sectors(members, cand_members, close, vol, anchor="LAST", top_n=TOP) \
         if len(cand_members) else pd.DataFrame()
     sugg_on = sugg[sugg["제안"]] if len(sugg) else sugg
+    promoted = load_promoted(HERE / "promoted.csv")
+    newly = []
+    if custom and len(sugg_on) and os.environ.get("AUTO_PROMOTE", "1") == "1":
+        newly = list(sugg_on.index)
+        sectors, cands, promoted = promote_sectors(newly, sectors, cands, promoted,
+                                                   sugg_on["이유"].to_dict(), date.today())
+        sectors.to_csv(HERE / "sectors.csv", index=False)
+        cands.to_csv(HERE / "candidates.csv", index=False)
+        promoted.to_csv(HERE / "promoted.csv", index=False)
+        members = pd.concat([members, cand_members[cand_members["섹터"].isin(newly)]], ignore_index=True)
+        print("자동 편입:", newly)
+    recent = recent_promoted(promoted)
+
+    res = compute(members, close, vol, quotes, anchor="LAST", top_n=TOP)
+    now = res["now"]
+    res["recent"] = recent
 
     # 분류 밖 급등 종목 (시총 3,000억 이상)
     missing = pd.DataFrame()
@@ -89,7 +106,8 @@ def build():
     for sec, r in now.head(TOP).iterrows():
         p = r["전주순위"]
         tag = " 🆕신규" if pd.notna(p) and p > TOP else (f" (전주 {int(p)}위)" if pd.notna(p) else "")
-        L.append(f"<b>{int(r['순위'])}. {html.escape(sec)}</b> {r['점수']:.0f}점{tag}")
+        star = " 🧩" if sec in recent else ""
+        L.append(f"<b>{int(r['순위'])}. {html.escape(sec)}</b>{star} {r['점수']:.0f}점{tag}")
         L.append(f"   1일 {pct(r['1일'])} · 1주 {pct(r['r1w'])} · 4주 {pct(r['r4w'])}")
         L.append(f"   20주선↑ {r['breadth']:.0f}% · 정배열 {r['aligned']:.0f}% · 거래대금 {r['amt']:.1f}배")
         best = sector_stocks(res, sec).sort_values("강도순위").head(2)
@@ -107,20 +125,24 @@ def build():
     for sec, r in now.head(nshow).iterrows():
         ch = r["변화"]
         chs = "" if pd.isna(ch) or ch == 0 else (f" ▲{int(ch)}" if ch > 0 else f" ▼{int(-ch)}")
-        L.append(f"{int(r['순위']):>2}. {html.escape(sec)} {r['점수']:.0f} · {r['r1w']:+.1f}%{chs}")
+        star = " 🧩" if sec in recent else ""
+        L.append(f"{int(r['순위']):>2}. {html.escape(sec)}{star} {r['점수']:.0f} · {r['r1w']:+.1f}%{chs}")
 
     up = now[(now["변화"] >= 5)].index.tolist()
     if up:
         L.append("\n🚀 <b>순위 급상승</b>: " + ", ".join(html.escape(s) for s in up))
 
     if custom:
-        L.append("\n🧩 <b>추가 제안 섹터</b>")
+        L.append("\n🧩 <b>추가 제안 섹터</b>" + (" → 기본 섹터로 자동 편입" if newly else ""))
         if len(sugg_on):
             for s, r in sugg_on.iterrows():
                 L.append(f"· <b>{html.escape(s)}</b> {r['이유']} (통합 {int(r['순위'])}위) · 1주 {r['r1w']:+.1f}% · 4주 {r['r4w']:+.1f}%")
                 L.append(f"   {html.escape(r['강세종목'])}")
+            L.append(f"   ✅ 기본 섹터 {len(now)}개로 늘었습니다")
         else:
-            L.append("· 이번엔 기본 섹터를 넘어서는 후보가 없습니다")
+            L.append("· 이번엔 새로 편입할 후보가 없습니다")
+        if recent:
+            L.append("   🧩 표시 = 최근 2주 안에 편입된 섹터")
 
     if len(missing):
         L.append("\n🔍 <b>분류 밖 급등 종목</b> (5일)")
