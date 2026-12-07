@@ -1,0 +1,263 @@
+"""주도섹터 모니터 — PDF 리포트 (reportlab + matplotlib)
+
+한글 글꼴: 나눔고딕(fonts-nanum). 스트림릿은 packages.txt, GitHub Actions는 apt로 설치.
+"""
+import io
+import os
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib import font_manager  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from reportlab.lib import colors  # noqa: E402
+from reportlab.lib.pagesizes import A4  # noqa: E402
+from reportlab.lib.styles import ParagraphStyle  # noqa: E402
+from reportlab.lib.units import mm  # noqa: E402
+from reportlab.pdfbase import pdfmetrics  # noqa: E402
+from reportlab.pdfbase.ttfonts import TTFont  # noqa: E402
+from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate,  # noqa: E402
+                                Spacer, Table, TableStyle)
+
+from analysis import sector_stocks  # noqa: E402
+
+UP, DN = colors.HexColor("#d93036"), colors.HexColor("#2563eb")
+GOLD, SILVER = colors.HexColor("#fde7e7"), colors.HexColor("#fff2dc")
+GRID = colors.HexColor("#d0d0d0")
+HEAD = colors.HexColor("#f1f3f5")
+
+FONT_CANDIDATES = [
+    ("/usr/share/fonts/truetype/nanum/NanumGothic.ttf", "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf", None),
+    ("C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/malgunbd.ttf", None),
+    ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", None, 0),
+]
+_FONT = None
+
+
+def _fonts():
+    """(본문, 굵게) 글꼴 이름 — 한 번만 등록"""
+    global _FONT
+    if _FONT:
+        return _FONT
+    for reg, bold, idx in FONT_CANDIDATES:
+        if os.path.exists(reg):
+            kw = {"subfontIndex": idx} if idx is not None else {}
+            pdfmetrics.registerFont(TTFont("KR", reg, **kw))
+            if bold and os.path.exists(bold):
+                pdfmetrics.registerFont(TTFont("KRB", bold))
+            else:
+                pdfmetrics.registerFont(TTFont("KRB", reg, **kw))
+            font_manager.fontManager.addfont(reg)
+            plt.rcParams["font.family"] = font_manager.FontProperties(fname=reg).get_name()
+            plt.rcParams["axes.unicode_minus"] = False
+            _FONT = ("KR", "KRB")
+            return _FONT
+    _FONT = ("Helvetica", "Helvetica-Bold")   # 한글 글꼴이 없으면 글자가 깨짐
+    return _FONT
+
+
+def _styles():
+    f, fb = _fonts()
+    return {
+        "title": ParagraphStyle("t", fontName=fb, fontSize=17, leading=22, spaceAfter=2),
+        "sub": ParagraphStyle("s", fontName=f, fontSize=9, leading=13, textColor=colors.HexColor("#555555")),
+        "h": ParagraphStyle("h", fontName=fb, fontSize=12.5, leading=17, spaceBefore=10, spaceAfter=5),
+        "h2": ParagraphStyle("h2", fontName=fb, fontSize=10.5, leading=14, spaceBefore=8, spaceAfter=3),
+        "body": ParagraphStyle("b", fontName=f, fontSize=9, leading=13.5),
+        "small": ParagraphStyle("sm", fontName=f, fontSize=7.5, leading=10, textColor=colors.HexColor("#666666")),
+    }
+
+
+def _p(v, fmt="{:+.1f}%"):
+    return "-" if pd.isna(v) else fmt.format(v)
+
+
+def _clr(v):
+    if pd.isna(v) or v == 0:
+        return '<font color="#333333">'
+    return '<font color="#d93036">' if v > 0 else '<font color="#2563eb">'
+
+
+def _cp(v, fmt="{:+.1f}%"):
+    return f"{_clr(v)}{_p(v, fmt)}</font>"
+
+
+def _table(rows, widths, num_cols=(), color_cols=(), font_size=8, row_bg=None):
+    f, fb = _fonts()
+    t = Table(rows, colWidths=widths, repeatRows=1)
+    st = [
+        ("FONTNAME", (0, 0), (-1, -1), f), ("FONTNAME", (0, 0), (-1, 0), fb),
+        ("FONTSIZE", (0, 0), (-1, -1), font_size),
+        ("BACKGROUND", (0, 0), (-1, 0), HEAD),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.6, colors.HexColor("#999999")),
+        ("LINEBELOW", (0, 1), (-1, -1), 0.25, GRID),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+    ]
+    for c in num_cols:
+        st.append(("ALIGN", (c, 0), (c, -1), "RIGHT"))
+    for r in range(1, len(rows)):
+        for c in color_cols:
+            txt = str(rows[r][c])
+            if txt.startswith("+") or txt.startswith("▲"):
+                st.append(("TEXTCOLOR", (c, r), (c, r), UP))
+            elif txt.startswith("-") and txt != "-" or txt.startswith("▼"):
+                st.append(("TEXTCOLOR", (c, r), (c, r), DN))
+        if row_bg and row_bg.get(r):
+            st.append(("BACKGROUND", (0, r), (-1, r), row_bg[r]))
+    t.setStyle(TableStyle(st))
+    return t
+
+
+def _img(fig, width_mm):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=170, bbox_inches="tight")
+    plt.close(fig)
+    buf.seek(0)
+    w, h = fig.get_size_inches()
+    return Image(buf, width=width_mm * mm, height=width_mm * mm * h / w)
+
+
+def momentum_png(now):
+    _fonts()
+    fig, ax = plt.subplots(figsize=(7.2, 5.0))
+    x, y, c = now["r12w"], now["r4w"], now["r1w"]
+    lim = max(abs(c.min()), abs(c.max()), 1)
+    sc = ax.scatter(x, y, s=now["점수"].clip(lower=5) * 6, c=c, cmap="RdBu_r", vmin=-lim, vmax=lim,
+                    edgecolors="#444444", linewidths=0.5, alpha=0.9)
+    for sec, r in now.iterrows():
+        ax.annotate(sec, (r["r12w"], r["r4w"]), fontsize=8, ha="center", va="bottom",
+                    xytext=(0, 6), textcoords="offset points")
+    ax.axhline(0, ls=":", c="#888888", lw=0.8); ax.axvline(0, ls=":", c="#888888", lw=0.8)
+    ax.set_xlabel("12주 수익률(%)", fontsize=9); ax.set_ylabel("4주 수익률(%)", fontsize=9)
+    ax.tick_params(labelsize=8)
+    cb = fig.colorbar(sc, ax=ax, shrink=0.8); cb.set_label("1주(%)", fontsize=8); cb.ax.tick_params(labelsize=7)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    return fig
+
+
+def heat_png(heat, order):
+    _fonts()
+    h = heat[[s for s in order if s in heat.columns]].T
+    fig, ax = plt.subplots(figsize=(7.2, 0.27 * len(h) + 0.9))
+    lim = max(np.nanmax(np.abs(h.values)), 1)
+    ax.imshow(h.values, cmap="RdBu_r", vmin=-lim, vmax=lim, aspect="auto")
+    ax.set_yticks(range(len(h))); ax.set_yticklabels(h.index, fontsize=8)
+    ax.set_xticks(range(h.shape[1])); ax.set_xticklabels([d.strftime("%m/%d") for d in h.columns], fontsize=7.5)
+    ax.xaxis.tick_top()
+    for i in range(h.shape[0]):
+        for j in range(h.shape[1]):
+            v = h.values[i, j]
+            if not np.isnan(v):
+                ax.text(j, i, f"{v:.1f}", ha="center", va="center", fontsize=6.5,
+                        color="white" if abs(v) > lim * 0.6 else "#222222")
+    for s in ax.spines.values():
+        s.set_visible(False)
+    return fig
+
+
+def build_pdf(res, idx=None, note="") -> bytes:
+    S = _styles()
+    now, top_n = res["now"], res["top_n"]
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm,
+                            topMargin=12 * mm, bottomMargin=12 * mm,
+                            title="주도섹터 모니터", author="주도섹터 모니터")
+    W = (A4[0] - 24 * mm) / mm   # 본문 폭(mm)
+    E = []
+
+    E.append(Paragraph("주도섹터 모니터", S["title"]))
+    sub = f"{res['last_day']:%Y-%m-%d} 마감 · 주봉 기준 {res['base']:%m/%d}"
+    if idx:
+        sub += " · " + " · ".join(f"{k} {v[0]:,.2f} ({v[1]:+.2f}%)" for k, v in idx.items())
+    if note:
+        sub += f" · {note}"
+    E.append(Paragraph(sub, S["sub"]))
+
+    # 1. TOP N
+    E.append(Paragraph(f"1. 주도섹터 TOP {top_n}", S["h"]))
+    for sec, r in now.head(top_n).iterrows():
+        p = r["전주순위"]
+        tag = "신규 진입" if pd.notna(p) and p > top_n else (f"전주 {int(p)}위" if pd.notna(p) else "")
+        best = sector_stocks(res, sec).sort_values("강도순위").head(2)
+        lead = " · ".join(f"<b>{'①②'[int(x['강도순위']) - 1]} {x['종목명']}</b> 4주 {_cp(x['r4w'])}"
+                          for _, x in best.iterrows())
+        E.append(Paragraph(
+            f"<b>{int(r['순위'])}. {sec}</b>  <font color='#666666'>{r['점수']:.0f}점 · {tag}</font><br/>"
+            f"1일 {_cp(r['1일'])} · 1주 {_cp(r['r1w'])} · 4주 {_cp(r['r4w'])} · 12주 {_cp(r['r12w'])} · "
+            f"20주선 위 {r['breadth']:.0f}% · 정배열 {r['aligned']:.0f}% · 거래대금 {r['amt']:.1f}배<br/>"
+            f"강세 종목: {lead}", S["body"]))
+        E.append(Spacer(1, 4))
+
+    # 2. 전체 순위
+    E.append(Paragraph("2. 전체 섹터 순위", S["h"]))
+    rows = [["#", "섹터", "점수", "변화", "1일", "1주", "4주", "12주", "20주↑", "정배열", "고점대비", "거래대금"]]
+    for sec, r in now.iterrows():
+        ch = r["변화"]
+        rows.append([int(r["순위"]), sec, f"{r['점수']:.0f}",
+                     "" if pd.isna(ch) or ch == 0 else (f"▲{int(ch)}" if ch > 0 else f"▼{int(-ch)}"),
+                     _p(r["1일"]), _p(r["r1w"]), _p(r["r4w"]), _p(r["r12w"]),
+                     f"{r['breadth']:.0f}%", f"{r['aligned']:.0f}%", _p(r["dd52"], "{:.0f}%"), f"{r['amt']:.1f}배"])
+    wd = [7, 30, 11, 11, 14, 14, 14, 15, 13, 13, 16, 15]
+    wd = [w * W / sum(wd) * mm for w in wd]
+    bg = {i: GOLD for i in range(1, top_n + 1)}
+    E.append(_table(rows, wd, num_cols=range(2, 12), color_cols=(3, 4, 5, 6, 7, 10), row_bg=bg))
+
+    # 3. 모멘텀 지도
+    E.append(PageBreak())
+    E.append(Paragraph("3. 모멘텀 지도", S["h"]))
+    E.append(_img(momentum_png(now), W * 0.95))
+    E.append(Paragraph("오른쪽 위 = 주도 · 왼쪽 위 = 바닥에서 돌아선 초입 후보 · 오른쪽 아래 = 식는 중 · "
+                       "원 크기 = 점수, 색 = 1주 수익률", S["small"]))
+
+    # 4. 주도섹터 변화
+    hist = res["hist"]
+    if len(hist):
+        E.append(Paragraph("4. 주도섹터 변화", S["h"]))
+        hr = [list(hist.columns)] + hist.iloc[::-1].astype(str).values.tolist()
+        hw = [16] + [(W - 16) / (len(hist.columns) - 1)] * (len(hist.columns) - 1)
+        E.append(_table(hr, [w * mm for w in hw], font_size=8.5))
+        E.append(Paragraph("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호", S["small"]))
+
+    # 5. 주간 수익률
+    E.append(PageBreak())
+    E.append(Paragraph("5. 섹터별 주간 수익률 (동일가중, %)", S["h"]))
+    E.append(_img(heat_png(res["heat"], now.index.tolist()), W))
+
+    # 6. 섹터별 종목
+    E.append(PageBreak())
+    E.append(Paragraph("6. 섹터별 종목", S["h"]))
+    E.append(Paragraph("강도 = 섹터 안에서 1주 30% · 4주 40% · 12주 20% · 거래대금 10% 순위 점수. "
+                       "<font color='#d93036'>■</font> 1위  <font color='#e8a33d'>■</font> 2위", S["small"]))
+    head = ["강도", "종목명", "시총(억)", "현재가", "등락", "1주", "4주", "12주", "고점대비", "저점대비", "거래대금", "20주", "정배열"]
+    sw = [10, 27, 17, 15, 13, 13, 13, 14, 15, 15, 14, 10, 11]
+    sw = [w * W / sum(sw) * mm for w in sw]
+    for sec, r in now.iterrows():
+        d = sector_stocks(res, sec)
+        rows, bg = [head], {}
+        for _, x in d.iterrows():
+            k = int(x["강도순위"])
+            rows.append([
+                {1: "1위", 2: "2위"}.get(k, ""), x["종목명"],
+                _p(x.get("marcap"), "{:,.0f}"), _p(x.get("price"), "{:,.0f}"), _p(x.get("chg"), "{:+.1f}%"),
+                _p(x["r1w"]), _p(x["r4w"]), _p(x["r12w"]), _p(x["dd52"], "{:.0f}%"), _p(x["up52"], "{:+.0f}%"),
+                _p(x["amt"], "{:.1f}배"), "O" if x["above20"] == True else "", "O" if x["aligned"] == True else ""])
+            if k in (1, 2):
+                bg[len(rows) - 1] = GOLD if k == 1 else SILVER
+        title = Paragraph(f"{int(r['순위'])}. {sec}  <font color='#666666' size='8.5'>{r['점수']:.0f}점 · "
+                          f"1주 {_p(r['r1w'])} · 4주 {_p(r['r4w'])}</font>", S["h2"])
+        E.append(KeepTogether([title, _table(rows, sw, num_cols=range(2, 11), color_cols=(4, 5, 6, 7, 8, 9),
+                                             font_size=7.5, row_bg=bg)]))
+
+    def footer(canvas, doc_):
+        canvas.saveState()
+        canvas.setFont(_fonts()[0], 7)
+        canvas.setFillColor(colors.HexColor("#888888"))
+        canvas.drawRightString(A4[0] - 12 * mm, 7 * mm, f"주도섹터 모니터 · {doc_.page}")
+        canvas.restoreState()
+
+    doc.build(E, onFirstPage=footer, onLaterPages=footer)
+    return buf.getvalue()
