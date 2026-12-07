@@ -28,9 +28,13 @@ def match_codes(sectors: pd.DataFrame, listing: pd.DataFrame):
     return pd.DataFrame(rows), missing
 
 
-def to_weekly(close: pd.DataFrame, volume: pd.DataFrame, drop_partial_after=None):
-    wc = close.resample("W-FRI").last()
-    wa = (close * volume).resample("W-FRI").sum()
+def to_weekly(close: pd.DataFrame, volume: pd.DataFrame, drop_partial_after=None, anchor="FRI"):
+    """일봉 → 주봉. anchor='FRI'는 금요일 마감 주봉, 'LAST'는 마지막 거래일 요일 기준(최근 5거래일 = 1주)."""
+    if anchor == "LAST":
+        anchor = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][close.index[-1].weekday()]
+    rule = f"W-{anchor}"
+    wc = close.resample(rule).last()
+    wa = (close * volume).resample(rule).sum()
     wc = wc.dropna(how="all")
     wa = wa.loc[wc.index]
     if drop_partial_after is not None and len(wc) and wc.index[-1] > pd.Timestamp(drop_partial_after):
@@ -49,12 +53,14 @@ def stock_metrics(wc: pd.DataFrame, wa: pd.DataFrame, k: int = 0) -> pd.DataFram
 
     ma13, ma20, ma26, ma52 = (wc.rolling(n, min_periods=n).mean().iloc[-1] for n in (13, 20, 26, 52))
     hi52 = wc.rolling(52, min_periods=20).max().iloc[-1]
+    lo52 = wc.rolling(52, min_periods=20).min().iloc[-1]
     base_amt = wa.iloc[-11:-1].replace(0, np.nan).mean()
     return pd.DataFrame({
         "r1w": ret(1), "r4w": ret(4), "r12w": ret(12),
         "above20": (last > ma20).where(ma20.notna()),
         "aligned": ((last > ma13) & (ma13 > ma26) & (ma26 > ma52)).where(ma52.notna()),
-        "hi52": (last / hi52 * 100),
+        "dd52": (last / hi52 - 1) * 100,   # 52주 고점 대비 하락률 (0 이하)
+        "up52": (last / lo52 - 1) * 100,   # 52주 저점 대비 상승률 (0 이상)
         "amt": wa.iloc[-1] / base_amt,
     })
 
@@ -69,7 +75,8 @@ def sector_table(members: pd.DataFrame, sm: pd.DataFrame) -> pd.DataFrame:
         "r12w": g["r12w"].mean(),
         "breadth": g["above20"].apply(lambda s: s.astype(float).mean() * 100),
         "aligned": g["aligned"].apply(lambda s: s.astype(float).mean() * 100),
-        "hi52": g["hi52"].mean(),
+        "dd52": g["dd52"].mean(),
+        "up52": g["up52"].mean(),
         "amt": g["amt"].median(),
         "up1w": g["r1w"].apply(lambda s: (s > 0).mean() * 100),
     })
@@ -100,3 +107,9 @@ def leader_history(members, wc, wa, weeks=8, top=3):
         rows.append({"주": wc.index[-1 - k].strftime("%m/%d"),
                      **{f"{i + 1}위": f"{s} ({t.loc[s, '점수']:.0f})" for i, s in enumerate(t.index[:top])}})
     return pd.DataFrame(rows)
+
+
+def daily_sector_change(members: pd.DataFrame, close: pd.DataFrame) -> pd.Series:
+    """마지막 거래일 섹터별 등락률(동일가중, %)"""
+    dr = close.pct_change(fill_method=None).iloc[-1] * 100
+    return members.assign(d=members["code"].map(dr)).groupby("섹터")["d"].mean()
