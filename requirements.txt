@@ -1,4 +1,4 @@
-streamlit>=1.36
+streamlit>=1.40
 finance-datareader>=0.9.90
 pandas
 plotly

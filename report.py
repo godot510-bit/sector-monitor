@@ -13,11 +13,10 @@ import pandas as pd
 import requests
 
 import data
-from analysis import compute, sector_stocks
+from analysis import build_universe, compute, sector_stocks
 from pdf_report import build_pdf
-from sector_logic import match_codes
 
-TOP = 3
+TOP = 5
 WD = "월화수목금토일"
 
 
@@ -32,16 +31,21 @@ def build():
     start = (date.today() - timedelta(days=540)).isoformat()
     listing = data.load_listing()
     sectors = pd.read_csv(Path(__file__).parent / "sectors.csv", dtype=str)
-    members, _ = match_codes(sectors, listing)
+    upjong = None
+    if os.environ.get("SECTOR_MODE", "naver") == "naver":
+        try:
+            upjong = data.naver_upjong()
+        except Exception as e:
+            print("네이버 업종 실패, 내 섹터표 사용:", e)
+    members, _ = build_universe(listing, upjong, sectors, min_cap=int(os.environ.get("MIN_CAP", 1000)))
     codes = tuple(sorted(members["code"].unique()))
     close, vol = data.load_prices(codes, start)
     close = close.dropna(how="all")
     vol = vol.reindex(close.index)
 
-    quotes = data.load_quotes(codes)
+    quotes = listing.set_index("code")[["price", "chg", "marcap"]].reindex(list(codes))
     quotes["price"] = quotes["price"].fillna(close.ffill().iloc[-1].reindex(quotes.index))
     quotes["chg"] = quotes["chg"].fillna((close.pct_change(fill_method=None).iloc[-1] * 100).reindex(quotes.index))
-    quotes["marcap"] = quotes["marcap"].fillna(listing.set_index("code")["marcap"].reindex(quotes.index) / 1e8)
 
     # 마지막 거래일 기준 주봉 → 1주 = 최근 5거래일
     res = compute(members, close, vol, quotes, anchor="LAST", top_n=TOP)
@@ -74,13 +78,13 @@ def build():
     for sec, v in now["1일"].sort_values(ascending=False).head(3).items():
         L.append(f"· {html.escape(sec)} {pct(v)}")
 
-    L.append("\n📋 <b>전체 순위</b> (점수 · 1주 · 순위변화)")
-    for sec, r in now.iterrows():
+    L.append(f"\n📋 <b>섹터 순위 TOP 20</b> / {len(now)}개 (점수 · 1주 · 순위변화)")
+    for sec, r in now.head(20).iterrows():
         ch = r["변화"]
         chs = "" if pd.isna(ch) or ch == 0 else (f" ▲{int(ch)}" if ch > 0 else f" ▼{int(-ch)}")
         L.append(f"{int(r['순위']):>2}. {html.escape(sec)} {r['점수']:.0f} · {r['r1w']:+.1f}%{chs}")
 
-    up = now[now["변화"] >= 4].index.tolist()
+    up = now[(now["변화"] >= 10) & (now["순위"] <= 20)].index.tolist()
     if up:
         L.append("\n🚀 <b>순위 급상승</b>: " + ", ".join(html.escape(s) for s in up))
 

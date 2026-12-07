@@ -62,24 +62,34 @@ def stock_metrics(wc: pd.DataFrame, wa: pd.DataFrame, k: int = 0) -> pd.DataFram
         "dd52": (last / hi52 - 1) * 100,   # 52주 고점 대비 하락률 (0 이하)
         "up52": (last / lo52 - 1) * 100,   # 52주 저점 대비 상승률 (0 이상)
         "amt": wa.iloc[-1] / base_amt,
+        "amt_now": wa.iloc[-1], "amt_base": base_amt,
     })
+
+
+def _wmean(x: pd.Series, w: pd.Series) -> float:
+    m = x.notna() & w.notna()
+    return float((x[m] * w[m]).sum() / w[m].sum()) if m.any() and w[m].sum() > 0 else np.nan
 
 
 def sector_table(members: pd.DataFrame, sm: pd.DataFrame) -> pd.DataFrame:
+    """섹터 집계. members에 'w'(가중치, 보통 시총) 열이 있으면 수익률을 가중평균한다.
+    거래대금배수는 섹터 전체 거래대금 합 ÷ 직전 10주 평균 합 (실제 돈의 흐름)."""
     df = members.merge(sm, left_on="code", right_index=True, how="inner")
-    g = df.groupby("섹터")
-    out = pd.DataFrame({
-        "종목수": g.size(),
-        "r1w": g["r1w"].mean(),
-        "r4w": g["r4w"].mean(),
-        "r12w": g["r12w"].mean(),
-        "breadth": g["above20"].apply(lambda s: s.astype(float).mean() * 100),
-        "aligned": g["aligned"].apply(lambda s: s.astype(float).mean() * 100),
-        "dd52": g["dd52"].mean(),
-        "up52": g["up52"].mean(),
-        "amt": g["amt"].median(),
-        "up1w": g["r1w"].apply(lambda s: (s > 0).mean() * 100),
-    })
+    if "w" not in df:
+        df["w"] = 1.0
+    rows = {}
+    for sec, g in df.groupby("섹터"):
+        base = g["amt_base"].sum()
+        rows[sec] = {
+            "종목수": len(g),
+            "r1w": _wmean(g["r1w"], g["w"]), "r4w": _wmean(g["r4w"], g["w"]), "r12w": _wmean(g["r12w"], g["w"]),
+            "breadth": g["above20"].astype(float).mean() * 100,
+            "aligned": g["aligned"].astype(float).mean() * 100,
+            "dd52": _wmean(g["dd52"], g["w"]), "up52": _wmean(g["up52"], g["w"]),
+            "amt": g["amt_now"].sum() / base if base > 0 else np.nan,
+            "up1w": (g["r1w"] > 0).mean() * 100,
+        }
+    out = pd.DataFrame.from_dict(rows, orient="index")
     pct = pd.DataFrame({c: out[c].rank(pct=True) for c in WEIGHTS})
     out["점수"] = sum(pct[c].fillna(0.5) * w for c, w in WEIGHTS.items()) * 100
     out["순위"] = out["점수"].rank(ascending=False, method="min").astype(int)
@@ -87,14 +97,16 @@ def sector_table(members: pd.DataFrame, sm: pd.DataFrame) -> pd.DataFrame:
 
 
 def weekly_sector_returns(members: pd.DataFrame, wc: pd.DataFrame, weeks: int = 12) -> pd.DataFrame:
-    """섹터별 주간 수익률(동일가중) — 행: 주, 열: 섹터"""
-    wr = wc.pct_change() * 100
+    """섹터별 주간 수익률(가중) — 행: 주, 열: 섹터"""
+    wr = wc.pct_change(fill_method=None).iloc[-weeks:] * 100
     cols = {}
     for sec, g in members.groupby("섹터"):
-        c = [x for x in g["code"] if x in wr.columns]
-        if c:
-            cols[sec] = wr[c].mean(axis=1)
-    return pd.DataFrame(cols).iloc[-weeks:]
+        g = g[g["code"].isin(wr.columns)]
+        if len(g):
+            w = g.set_index("code")["w"] if "w" in g else pd.Series(1.0, index=g["code"])
+            x = wr[w.index]
+            cols[sec] = (x * w).sum(axis=1, min_count=1) / x.notna().mul(w).sum(axis=1)
+    return pd.DataFrame(cols)
 
 
 def leader_history(members, wc, wa, weeks=8, top=3):
@@ -110,6 +122,9 @@ def leader_history(members, wc, wa, weeks=8, top=3):
 
 
 def daily_sector_change(members: pd.DataFrame, close: pd.DataFrame) -> pd.Series:
-    """마지막 거래일 섹터별 등락률(동일가중, %)"""
+    """마지막 거래일 섹터별 등락률(가중, %)"""
     dr = close.pct_change(fill_method=None).iloc[-1] * 100
-    return members.assign(d=members["code"].map(dr)).groupby("섹터")["d"].mean()
+    m = members.assign(d=members["code"].map(dr))
+    if "w" not in m:
+        m["w"] = 1.0
+    return pd.Series({sec: _wmean(g["d"], g["w"]) for sec, g in m.groupby("섹터")})

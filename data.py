@@ -1,4 +1,9 @@
-"""주도섹터 모니터 — 데이터 받기 (앱·텔레그램 리포트 공용, 스트림릿 의존 없음)"""
+"""주도섹터 모니터 — 데이터 받기 (앱·텔레그램 리포트 공용, 스트림릿 의존 없음)
+
+- 네이버 증권 시가총액 순위: 전 종목 코드·이름·현재가·등락률·시총(억)
+- 네이버 증권 업종별 시세: 업종 분류(79개)와 소속 종목
+- FinanceDataReader: 일봉 종가·거래량, 지수
+"""
 import re
 from concurrent.futures import ThreadPoolExecutor
 
@@ -9,27 +14,117 @@ import requests
 
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-      "Referer": "https://m.stock.naver.com/"}
+      "Referer": "https://finance.naver.com/"}
+NAVER = "https://finance.naver.com"
+TAG = re.compile(r"<[^>]+>")
+ITEM = re.compile(r'/item/main\.naver\?code=(\d{6})"[^>]*>([^<]+)</a>')
 
 
 def _num(x):
     try:
-        return float(str(x).replace(",", "").replace("%", "").replace("+", ""))
+        return float(str(x).replace(",", "").replace("%", "").replace("+", "").strip())
     except Exception:
         return np.nan
 
 
+def _get(url):
+    r = requests.get(url, headers=UA, timeout=15)
+    r.raise_for_status()
+    return r.content.decode("euc-kr", errors="replace")
+
+
+def _section(html, cls):
+    """본문 표만 잘라냄 (옆의 '인기 검색 종목' 링크 섞임 방지)"""
+    i = html.find(f'class="{cls}"')
+    if i < 0:
+        return html
+    j = html.find("</table>", i)
+    return html[i:j if j > 0 else None]
+
+
+# ───────────── 네이버: 시가총액 순위 (전 종목) ─────────────
+def parse_market_sum(html):
+    rows = []
+    for tr in _section(html, "type_2").split("<tr")[1:]:
+        m = ITEM.search(tr)
+        if not m:
+            continue
+        nums = [TAG.sub("", x).strip() for x in re.findall(r'<td class="number"[^>]*>(.*?)</td>', tr, re.S)]
+        if len(nums) < 5:
+            continue
+        rows.append({"code": m.group(1), "name": m.group(2).strip(),
+                     "price": _num(nums[0]), "chg": _num(nums[2]), "marcap": _num(nums[4])})
+    return rows
+
+
+def naver_market_sum():
+    """코스피·코스닥 전 종목 (code, name, market, price, chg, marcap[억])"""
+    def pages(sosok):
+        out, seen = [], set()
+        for page in range(1, 80):
+            rows = parse_market_sum(_get(f"{NAVER}/sise/sise_market_sum.naver?sosok={sosok}&page={page}"))
+            rows = [r for r in rows if r["code"] not in seen]
+            if not rows:
+                break
+            seen.update(r["code"] for r in rows)
+            out += rows
+        return out
+
+    with ThreadPoolExecutor(2) as ex:
+        kospi, kosdaq = ex.map(pages, (0, 1))
+    df = pd.DataFrame([{**r, "market": "KOSPI"} for r in kospi] + [{**r, "market": "KOSDAQ"} for r in kosdaq])
+    if df.empty:
+        raise RuntimeError("네이버 시가총액 목록이 비어 있음")
+    return df.drop_duplicates("code")
+
+
+# ───────────── 네이버: 업종 분류 ─────────────
+def parse_upjong_list(html):
+    sec = _section(html, "type_1")
+    return [(no, TAG.sub("", nm).strip())
+            for no, nm in re.findall(r'sise_group_detail\.naver\?type=upjong&(?:amp;)?no=(\d+)"[^>]*>(.*?)</a>', sec)]
+
+
+def parse_upjong_detail(html):
+    return [code for code, _ in ITEM.findall(_section(html, "type_5"))]
+
+
+def naver_upjong():
+    """업종(섹터) ↔ 종목코드 (섹터, code)"""
+    groups = parse_upjong_list(_get(f"{NAVER}/sise/sise_group.naver?type=upjong"))
+    if not groups:
+        raise RuntimeError("네이버 업종 목록이 비어 있음")
+
+    def one(g):
+        no, nm = g
+        try:
+            return [(nm, c) for c in parse_upjong_detail(_get(f"{NAVER}/sise/sise_group_detail.naver?type=upjong&no={no}"))]
+        except Exception:
+            return []
+
+    with ThreadPoolExecutor(8) as ex:
+        rows = [r for part in ex.map(one, groups) for r in part]
+    return pd.DataFrame(rows, columns=["섹터", "code"]).drop_duplicates()
+
+
+# ───────────── 상장목록 (네이버 → FDR 순으로 시도) ─────────────
 def load_listing() -> pd.DataFrame:
-    """상장목록 (code, name, marcap) — KRX가 막히면 KRX-DESC로"""
+    """code, name, market, price, chg, marcap(억)"""
     try:
-        df = fdr.StockListing("KRX").rename(columns={"Code": "code", "Name": "name", "Marcap": "marcap"})
+        return naver_market_sum()
     except Exception:
-        df = fdr.StockListing("KRX-DESC").rename(columns={"Code": "code", "Name": "name"})
-        df["marcap"] = np.nan
-    return df[["code", "name", "marcap"]]
+        pass
+    try:
+        df = fdr.StockListing("KRX").rename(columns={"Code": "code", "Name": "name", "Market": "market",
+                                                      "Close": "price", "ChagesRatio": "chg"})
+        df["marcap"] = df["Marcap"] / 1e8
+    except Exception:
+        df = fdr.StockListing("KRX-DESC").rename(columns={"Code": "code", "Name": "name", "Market": "market"})
+        df["price"] = df["chg"] = df["marcap"] = np.nan
+    return df[["code", "name", "market", "price", "chg", "marcap"]]
 
 
-def load_prices(codes, start):
+def load_prices(codes, start, workers=16):
     """일봉 종가·거래량 (FinanceDataReader)"""
     def one(c):
         try:
@@ -38,7 +133,7 @@ def load_prices(codes, start):
         except Exception:
             return c, None
 
-    with ThreadPoolExecutor(8) as ex:
+    with ThreadPoolExecutor(workers) as ex:
         res = {c: d for c, d in ex.map(one, codes) if d is not None}
     close = pd.DataFrame({c: d["Close"] for c, d in res.items()})
     vol = pd.DataFrame({c: d["Volume"] for c, d in res.items()})
@@ -50,74 +145,3 @@ def load_index(sym, start):
         return fdr.DataReader(sym, start)["Close"]
     except Exception:
         return pd.Series(dtype=float)
-
-
-# ───────────── 실시간 시세 (네이버 증권) ─────────────
-def _quotes_new(codes):
-    out = {}
-    for i in range(0, len(codes), 20):
-        chunk = ",".join(codes[i:i + 20])
-        r = requests.get(f"https://polling.finance.naver.com/api/realtime/domestic/stock/{chunk}",
-                         headers=UA, timeout=10)
-        r.raise_for_status()
-        for d in r.json().get("datas", []):
-            out[d["itemCode"]] = {"price": _num(d.get("closePrice")),
-                                  "chg": _num(d.get("fluctuationsRatio"))}
-    return out
-
-
-def _quotes_old(codes):
-    out = {}
-    for i in range(0, len(codes), 20):
-        q = ",".join(codes[i:i + 20])
-        r = requests.get(f"https://polling.finance.naver.com/api/realtime?query=SERVICE_ITEM:{q}",
-                         headers=UA, timeout=10)
-        r.raise_for_status()
-        for d in r.json()["result"]["areas"][0]["datas"]:
-            out[d["cd"]] = {"price": _num(d.get("nv")),
-                            "chg": _num(d.get("cr")) * (-1 if str(d.get("rf")) in ("4", "5") else 1)}
-    return out
-
-
-def parse_marcap_eok(s):
-    """'1,034조 5,812억' → 억원 단위 숫자"""
-    if s is None:
-        return np.nan
-    s = str(s).replace(",", "").replace(" ", "")
-    jo = re.search(r"([\d.]+)조", s)
-    eok = re.search(r"([\d.]+)억", s)
-    if not jo and not eok:
-        return np.nan
-    return (float(jo.group(1)) * 10000 if jo else 0) + (float(eok.group(1)) if eok else 0)
-
-
-def _marcap_one(code):
-    try:
-        r = requests.get(f"https://m.stock.naver.com/api/stock/{code}/integration", headers=UA, timeout=10)
-        r.raise_for_status()
-        for t in r.json().get("totalInfos", []):
-            if t.get("code") == "marketValue" or t.get("key") == "시총":
-                return code, parse_marcap_eok(t.get("value"))
-    except Exception:
-        pass
-    return code, np.nan
-
-
-def load_quotes(codes) -> pd.DataFrame:
-    """현재가·등락률·시총(억) — index=code. 실패한 값은 NaN."""
-    codes = list(codes)
-    q = {}
-    for fn in (_quotes_new, _quotes_old):
-        try:
-            q = fn(codes)
-            if q:
-                break
-        except Exception:
-            continue
-    with ThreadPoolExecutor(8) as ex:
-        mc = dict(ex.map(_marcap_one, codes))
-    df = pd.DataFrame(index=codes)
-    df["price"] = [q.get(c, {}).get("price", np.nan) for c in codes]
-    df["chg"] = [q.get(c, {}).get("chg", np.nan) for c in codes]
-    df["marcap"] = [mc.get(c, np.nan) for c in codes]
-    return df

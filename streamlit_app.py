@@ -7,18 +7,22 @@ import plotly.express as px
 import streamlit as st
 
 import data
-from analysis import badge, compute, sector_stocks
-from pdf_report import build_pdf
-from sector_logic import match_codes
+from analysis import badge, build_universe, compute, sector_stocks
+from pdf_report import build_pdf, fig_bytes, heat_png, momentum_png
 
 st.set_page_config(page_title="주도섹터 모니터", page_icon="📊", layout="wide")
 SECTOR_FILE = Path(__file__).parent / "sectors.csv"
 UP, DN = "#e5484d", "#3b82f6"   # 한국식: 상승 빨강, 하락 파랑
 
 load_listing = st.cache_data(ttl=60 * 60 * 12, show_spinner=False)(data.load_listing)
+load_upjong = st.cache_data(ttl=60 * 60 * 24, show_spinner=False)(data.naver_upjong)
 load_prices = st.cache_data(ttl=60 * 60 * 6, show_spinner=False)(data.load_prices)
 load_index = st.cache_data(ttl=60 * 60 * 6, show_spinner=False)(data.load_index)
-load_quotes = st.cache_data(ttl=60, show_spinner=False)(data.load_quotes)   # 실시간: 1분마다 갱신
+
+
+@st.cache_data(ttl=300, show_spinner=False)   # 현재가·시총: 5분마다 갱신
+def load_quotes():
+    return data.load_listing().set_index("code")[["price", "chg", "marcap"]]
 
 
 def default_sectors():
@@ -33,9 +37,16 @@ with st.sidebar:
     st.header("설정")
     drop_partial = st.toggle("진행 중인 이번 주 빼기", value=True,
                              help="켜면 지난주 금요일 마감 기준으로 봅니다 (주초 점검용).")
-    top_n = st.slider("주도섹터로 볼 상위 개수", 2, 6, 3)
+    top_n = st.slider("주도섹터로 볼 상위 개수", 3, 8, 5)
+    st.divider()
+    mode = st.radio("섹터 분류", ["네이버 업종 (자동)", "내 섹터표"],
+                    help="네이버 증권 ‘업종별 시세’와 같은 분류. 내 섹터표는 ‘섹터 편집’ 탭에서 고칩니다.")
+    weighting = st.radio("계산 방식", ["시총가중", "동일가중"], horizontal=True,
+                         help="시총가중 = 큰 종목이 더 크게 반영 (네이버 업종 등락률과 같은 방식)")
+    min_cap = st.select_slider("최소 시총(억)", [0, 300, 500, 1000, 2000, 3000, 5000], value=1000)
+    max_per = st.slider("업종당 최대 종목 (시총 상위)", 5, 40, 20)
     if st.button("시세 새로 받기"):
-        for f in (load_prices, load_index, load_listing, load_quotes):
+        for f in (load_prices, load_index, load_listing, load_quotes, load_upjong):
             f.clear()
     st.caption("섹터 점수 = 1주 25% · 4주 25% · 12주 15% · 20주선 위 비율 20% · 거래대금 증가 15%  \n"
                "종목 강도 = 섹터 안에서 1주 30% · 4주 40% · 12주 20% · 거래대금 10%")
@@ -45,20 +56,27 @@ st.title("📊 주도섹터 모니터")
 start = (date.today() - timedelta(days=540)).isoformat()
 with st.spinner("상장목록 불러오는 중…"):
     listing = load_listing()
-members, missing = match_codes(st.session_state.sectors, listing)
+upjong = None
+if mode.startswith("네이버"):
+    try:
+        with st.spinner("네이버 업종 분류 불러오는 중…"):
+            upjong = load_upjong()
+    except Exception as e:
+        st.warning(f"네이버 업종을 불러오지 못해 내 섹터표로 봅니다. ({e})")
+members, missing = build_universe(listing, upjong, st.session_state.sectors, min_cap=min_cap,
+                                  max_per=max_per, weighted=weighting == "시총가중")
 if members.empty:
-    st.error("섹터표의 종목명을 상장목록에서 찾지 못했습니다. ‘섹터 편집’ 탭을 확인하세요.")
+    st.error("분석할 종목이 없습니다. 최소 시총을 낮추거나 ‘섹터 편집’ 탭을 확인하세요.")
     st.stop()
 
 codes = tuple(sorted(members["code"].unique()))
 with st.spinner(f"{len(codes)}개 종목 시세 받는 중… (첫 실행은 1분 정도)"):
     close, vol = load_prices(codes, start)
-    quotes = load_quotes(codes)
+    quotes = load_quotes().reindex(list(codes))
 
 # 실시간 값이 비면 마지막 종가로 채움
 quotes["price"] = quotes["price"].fillna(close.ffill().iloc[-1].reindex(quotes.index))
 quotes["chg"] = quotes["chg"].fillna((close.pct_change(fill_method=None).iloc[-1] * 100).reindex(quotes.index))
-quotes["marcap"] = quotes["marcap"].fillna(listing.set_index("code")["marcap"].reindex(quotes.index) / 1e8)
 
 res = compute(members, close, vol, quotes, anchor="FRI",
               drop_partial_after=date.today() if drop_partial else None, top_n=top_n)
@@ -66,8 +84,10 @@ if len(res["wc"]) < 15:
     st.error("주봉 데이터가 부족합니다."); st.stop()
 now, base = res["now"], res["base"]
 
+MANY = len(now) > 25   # 업종이 많으면 일부 화면은 상위만
 st.caption(f"기준 주: {base:%Y-%m-%d} (금) 마감" + ("" if base.date() <= date.today() else " · 진행 중")
-           + f" · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M} 기준")
+           + f" · {'네이버 업종' if upjong is not None else '내 섹터표'} {len(now)}개 · 종목 {members['code'].nunique()}개"
+           + f" · {weighting} · 시총 {min_cap:,}억↑ · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}")
 
 idx = {}
 cols = st.columns(2)
@@ -105,8 +125,9 @@ def leaders_list():
 
 def momentum_fig(height, mobile=False):
     df = now.reset_index().rename(columns={"index": "섹터"})
+    df["라벨"] = df["섹터"].where(df["순위"] <= (10 if mobile else 15), "")
     fig = px.scatter(df, x="r12w", y="r4w", size=df["점수"].clip(lower=5), color="r1w",
-                     text="섹터", color_continuous_scale="RdBu_r", color_continuous_midpoint=0,
+                     text="라벨", hover_name="섹터", color_continuous_scale="RdBu_r", color_continuous_midpoint=0,
                      labels={"r12w": "12주(%)", "r4w": "4주(%)", "r1w": "1주(%)"})
     fig.add_hline(y=0, line_dash="dot"); fig.add_vline(x=0, line_dash="dot")
     fig.update_traces(textposition="top center", textfont_size=10 if mobile else 12)
@@ -115,10 +136,11 @@ def momentum_fig(height, mobile=False):
     return fig
 
 
-def heat_fig(weeks, mobile=False):
+def heat_fig(weeks, mobile=False, limit=None):
     from sector_logic import weekly_sector_returns
     wr = weekly_sector_returns(members, res["wc"], weeks)
-    heat = wr[[s for s in now.index if s in wr.columns]].T
+    order = now.index.tolist()[:limit] if limit else now.index.tolist()
+    heat = wr[[s for s in order if s in wr.columns]].T
     heat.columns = [i.strftime("%m/%d") for i in heat.columns]
     fig = px.imshow(heat, color_continuous_scale="RdBu_r", color_continuous_midpoint=0,
                     text_auto=".0f" if mobile else ".1f", aspect="auto", labels=dict(color="주간 %"))
@@ -155,7 +177,7 @@ CSS = """
 st.markdown(CSS, unsafe_allow_html=True)
 
 
-def ranking_html():
+def ranking_html(limit=None):
     head = ('<table class="rk-t"><colgroup><col style="width:4%"><col style="width:15%"><col style="width:11%">'
             '<col style="width:6%"><col style="width:7%"><col style="width:7%"><col style="width:7%"><col style="width:8%">'
             '<col style="width:7%"><col style="width:7%"><col style="width:8%"><col style="width:7%"><col style="width:6%">'
@@ -168,7 +190,7 @@ def ranking_html():
         f'<td>{arrow(r["변화"])}</td><td>{c(r["1일"])}</td><td>{c(r["r1w"])}</td><td>{c(r["r4w"])}</td>'
         f'<td>{c(r["r12w"])}</td><td>{r["breadth"]:.0f}%</td><td>{r["aligned"]:.0f}%</td>'
         f'<td>{c(r["dd52"], "{:.0f}%")}</td><td>{r["amt"]:.1f}배</td><td>{int(r["종목수"])}</td></tr>'
-        for sec, r in now.iterrows())
+        for sec, r in (now.head(limit) if limit else now).iterrows())
     return head + body + "</table>"
 
 
@@ -190,8 +212,8 @@ def stock_cards(sec):
     return "".join(out)
 
 
-tab_m, tab1, tab2, tab3, tab_pdf, tab4 = st.tabs(
-    ["📱 모바일", "🏆 주도섹터", "🔎 섹터별 종목", "📈 주간 흐름", "📄 PDF", "✏️ 섹터 편집"])
+tab_m, tab_all, tab1, tab2, tab3, tab_pdf, tab4 = st.tabs(
+    ["📱 모바일", "📰 브리핑", "🏆 주도섹터", "🔎 섹터별 종목", "📈 주간 흐름", "📄 PDF", "✏️ 섹터 편집"])
 
 # ───────────────────────── 📱 모바일 ─────────────────────────
 with tab_m:
@@ -207,16 +229,17 @@ with tab_m:
             f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배<br>'
             f'{lead}</div></div>', unsafe_allow_html=True)
 
-    st.markdown('<div class="m-h">📋 전체 섹터 순위</div>'
+    def m_rows(df):
+        return "".join(
+            f'<div class="m-row"><span class="rk">{int(r["순위"])}</span>'
+            f'<span class="nm">{sec} <span style="opacity:.6;font-weight:400">{r["점수"]:.0f}</span></span>'
+            f'<span class="v">{c(r["r1w"])}</span><span class="v">{c(r["r4w"])}</span>'
+            f'<span class="ch">{arrow(r["변화"])}</span></div>' for sec, r in df.iterrows())
+
+    st.markdown('<div class="m-h">📋 섹터 순위 TOP 10</div>'
                 '<div class="m-row" style="opacity:.6;font-size:12px"><span class="rk">#</span>'
                 '<span class="nm">섹터 · 점수</span><span class="v">1주</span><span class="v">4주</span>'
-                '<span class="ch">변화</span></div>'
-                + "".join(
-                    f'<div class="m-row"><span class="rk">{int(r["순위"])}</span>'
-                    f'<span class="nm">{sec} <span style="opacity:.6;font-weight:400">{r["점수"]:.0f}</span></span>'
-                    f'<span class="v">{c(r["r1w"])}</span><span class="v">{c(r["r4w"])}</span>'
-                    f'<span class="ch">{arrow(r["변화"])}</span></div>'
-                    for sec, r in now.iterrows()), unsafe_allow_html=True)
+                '<span class="ch">변화</span></div>' + m_rows(now.head(10)), unsafe_allow_html=True)
 
     st.markdown('<div class="m-h">🧭 모멘텀 지도</div>', unsafe_allow_html=True)
     st.plotly_chart(momentum_fig(420, mobile=True), use_container_width=True, config={"displayModeBar": False})
@@ -231,12 +254,112 @@ with tab_m:
         + " · ".join(str(r[f"{i + 1}위"]).split(" (")[0] for i in range(top_n) if f"{i + 1}위" in r)
         + "</span></div>" for _, r in lh.iloc[::-1].iterrows()), unsafe_allow_html=True)
 
-    st.markdown('<div class="m-h">🌡️ 섹터별 주간 수익률 (8주)</div>', unsafe_allow_html=True)
-    st.plotly_chart(heat_fig(8, mobile=True), use_container_width=True, config={"displayModeBar": False})
+    st.markdown(f'<div class="m-h">🌡️ 섹터별 주간 수익률 (8주{", 상위 20" if MANY else ""})</div>',
+                unsafe_allow_html=True)
+    st.plotly_chart(heat_fig(8, mobile=True, limit=20), use_container_width=True, config={"displayModeBar": False})
 
     st.markdown('<div class="m-h">🔎 섹터별 종목</div>', unsafe_allow_html=True)
     msec = st.selectbox("섹터 선택", now.index.tolist(), key="m_sec", label_visibility="collapsed")
     st.markdown(stock_cards(msec), unsafe_allow_html=True)
+
+# ───────────────────────── 📰 브리핑 (PDF 내용 그대로) ─────────────────────────
+@st.cache_data(show_spinner=False)
+def momentum_image(df):
+    return fig_bytes(momentum_png(df))
+
+
+@st.cache_data(show_spinner=False)
+def heat_image(heat, order):
+    return fig_bytes(heat_png(heat, list(order)))
+
+
+def stock_table_html(sec):
+    d = sector_stocks(res, sec)
+    head = ('<table class="rk-t st-t"><colgroup><col style="width:8%"><col style="width:20%"><col style="width:12%">'
+            '<col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:9%">'
+            '<col style="width:9%"><col style="width:7%"><col style="width:6%"></colgroup>'
+            '<tr><th class="l">강도</th><th class="l">종목</th><th>시총(억)</th><th>현재가</th><th>등락</th>'
+            '<th>1주</th><th>4주</th><th>12주</th><th>고점</th><th>거래</th></tr>')
+    body = ""
+    for _, r in d.iterrows():
+        k = int(r["강도순위"])
+        cls = {1: "g1", 2: "g2"}.get(k, "")
+        mc = "-" if pd.isna(r["marcap"]) else f"{r['marcap']:,.0f}"
+        pr = "-" if pd.isna(r["price"]) else f"{r['price']:,.0f}"
+        body += (f'<tr class="{cls}"><td class="l">{ {1: "🥇", 2: "🥈"}.get(k, k) }</td><td class="l">{r["종목명"]}</td>'
+                 f'<td>{mc}</td><td>{pr}</td><td>{c(r["chg"])}</td><td>{c(r["r1w"])}</td><td>{c(r["r4w"])}</td>'
+                 f'<td>{c(r["r12w"])}</td><td>{c(r["dd52"], "{:.0f}%")}</td><td>{r["amt"]:.1f}배</td></tr>')
+    return head + body + "</table>"
+
+
+with tab_all:
+    st.markdown(
+        '<style>.st-t{font-size:12px}.st-t tr.g1 td{background:rgba(229,72,77,.13);font-weight:600}'
+        '.st-t tr.g2 td{background:rgba(245,166,35,.13);font-weight:600}'
+        '.st-t tr.sf td{border-top:1.5px solid rgba(128,128,128,.6)}'
+        '.ov-h{font-size:17px;font-weight:700;margin:18px 0 6px;padding-bottom:4px;'
+        'border-bottom:2px solid rgba(229,72,77,.6)}</style>', unsafe_allow_html=True)
+    ix = " · ".join(f"{k} {v[0]:,.2f} {c(v[1], '{:+.2f}%')}" for k, v in idx.items())
+    st.markdown(f'<div class="m-sub"><b>{res["last_day"]:%Y-%m-%d}</b> 마감 · 주봉 {base:%m/%d} · {ix}</div>',
+                unsafe_allow_html=True)
+
+    # 1. 주도섹터 TOP N
+    st.markdown(f'<div class="ov-h">1. 이번 주 주도섹터 TOP {top_n}</div>', unsafe_allow_html=True)
+    for sec, r, tag, lead in leaders_list():
+        st.markdown(
+            f'<div class="m-card"><div class="m-top">{int(r["순위"])}. {sec} '
+            f'<span style="font-size:13px;opacity:.7">{r["점수"]:.0f}점 · {tag}</span></div>'
+            f'<div class="m-sub">1일 {c(r["1일"])} · 1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 12주 {c(r["r12w"])}<br>'
+            f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배</div></div>',
+            unsafe_allow_html=True)
+
+    # 2. 전체 섹터 순위 10위까지
+    st.markdown('<div class="ov-h">2. 전체 섹터 순위 (10위까지)</div>', unsafe_allow_html=True)
+    st.markdown(ranking_html(10), unsafe_allow_html=True)
+
+    # 3. 모멘텀 지도
+    st.markdown('<div class="ov-h">3. 모멘텀 지도</div>', unsafe_allow_html=True)
+    st.image(momentum_image(now), use_container_width=True)
+    st.caption("오른쪽 위 = 주도 · 왼쪽 위 = 초입 후보 · 오른쪽 아래 = 식는 중 · 원 크기 = 점수, 색 = 1주")
+
+    # 4. 섹터별 세부 종목 1~3위 (섹터 10위까지)
+    st.markdown('<div class="ov-h">4. 섹터별 세부 종목 1·2·3위 (섹터 10위까지)</div>', unsafe_allow_html=True)
+    rows = ""
+    for sec, r in now.head(10).iterrows():
+        for j, (_, x) in enumerate(sector_stocks(res, sec).head(3).iterrows()):
+            k = int(x["강도순위"])
+            cls = ({1: "g1", 2: "g2"}.get(k, "") + (" sf" if j == 0 else "")).strip()
+            name = (f'<b>{int(r["순위"])}. {sec}</b>' if j == 0 else "")
+            pr = "-" if pd.isna(x["price"]) else f"{x['price']:,.0f}"
+            mc = "-" if pd.isna(x["marcap"]) else f"{x['marcap']:,.0f}"
+            rows += (f'<tr class="{cls}"><td class="l" style="white-space:normal">{name}</td>'
+                     f'<td class="l">{ {1: "🥇", 2: "🥈", 3: "🥉"}.get(k, k) }</td><td class="l">{x["종목명"]}</td>'
+                     f'<td>{mc}</td><td>{pr}</td><td>{c(x["chg"])}</td><td>{c(x["r1w"])}</td>'
+                     f'<td>{c(x["r4w"])}</td><td>{c(x["dd52"], "{:.0f}%")}</td></tr>')
+    st.markdown(
+        '<table class="rk-t st-t"><colgroup><col style="width:20%"><col style="width:6%"><col style="width:20%">'
+        '<col style="width:11%"><col style="width:10%"><col style="width:8%"><col style="width:8%">'
+        '<col style="width:9%"><col style="width:8%"></colgroup>'
+        '<tr><th class="l">섹터</th><th class="l"></th><th class="l">종목</th><th>시총(억)</th><th>현재가</th>'
+        '<th>등락</th><th>1주</th><th>4주</th><th>고점</th></tr>' + rows + "</table>", unsafe_allow_html=True)
+    st.caption("🥇🥈🥉 = 섹터 안 강도 1·2·3위 (1주 30% · 4주 40% · 12주 20% · 거래대금 10%) · 고점 = 52주 고점대비")
+
+    # 5. 섹터별 주간 수익률
+    n_heat = min(15, len(now))
+    st.markdown(f'<div class="ov-h">5. 섹터별 주간 수익률 (상위 {n_heat}개 섹터)</div>', unsafe_allow_html=True)
+    st.image(heat_image(res["heat"], tuple(now.index[:n_heat])), use_container_width=True)
+
+    # 6. 주별 주도섹터 변화
+    st.markdown('<div class="ov-h">6. 주별 주도섹터 변화</div>', unsafe_allow_html=True)
+    lh = res["hist"].iloc[::-1]
+    st.markdown(
+        '<table class="rk-t" style="font-size:12px"><tr><th class="l" style="width:12%">주</th>'
+        + "".join(f'<th class="l">{col}</th>' for col in lh.columns[1:]) + "</tr>"
+        + "".join("<tr>" + f'<td class="l">{r["주"]}</td>'
+                  + "".join(f'<td class="l">{str(r[col]).split(" (")[0]}</td>' for col in lh.columns[1:]) + "</tr>"
+                  for _, r in lh.iterrows()) + "</table>", unsafe_allow_html=True)
+    st.caption("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호")
+
 
 # ───────────────────────── 1. 주도섹터 ─────────────────────────
 with tab1:
@@ -273,8 +396,8 @@ with tab2:
         hide_index=True, use_container_width=True,
         column_config={
             "강도": st.column_config.TextColumn("강도", width="small"),
-            "marcap": st.column_config.NumberColumn("시총(억)", format="%d"),
-            "price": st.column_config.NumberColumn("현재가", format="%d"),
+            "marcap": st.column_config.NumberColumn("시총(억)", format="localized"),
+            "price": st.column_config.NumberColumn("현재가", format="localized"),
             "chg": st.column_config.NumberColumn("등락률", format="%+.2f%%"),
             "r1w": st.column_config.NumberColumn("1주", format="%.1f%%"),
             "r4w": st.column_config.NumberColumn("4주", format="%.1f%%"),
@@ -291,7 +414,7 @@ with tab2:
 # ───────────────────────── 3. 주간 흐름 ─────────────────────────
 with tab3:
     weeks = st.slider("기간(주)", 6, 26, 12)
-    st.subheader("섹터별 주간 수익률 (동일가중)")
+    st.subheader(f"섹터별 주간 수익률 ({weighting})")
     st.plotly_chart(heat_fig(weeks), use_container_width=True)
     st.subheader("주별 주도섹터 변화")
     st.dataframe(res["hist"], hide_index=True, use_container_width=True)
@@ -299,11 +422,11 @@ with tab3:
 
 # ───────────────────────── 📄 PDF ─────────────────────────
 with tab_pdf:
-    st.write("주도섹터 TOP · 전체 섹터 순위 · 모멘텀 지도 · 주도섹터 변화 · 섹터별 주간 수익률 · "
-             "섹터별 종목(🥇🥈 표시)을 A4 PDF 한 파일로 만듭니다.")
+    st.write("‘📰 브리핑’ 탭과 같은 내용(주도섹터 TOP · 섹터 순위 10위 · 모멘텀 지도 · "
+             "섹터별 1·2·3위 종목 · 주간 수익률 · 주별 주도섹터 변화)을 A4 PDF로 만듭니다.")
     if st.button("PDF 만들기", type="primary"):
         with st.spinner("PDF 만드는 중…"):
-            st.session_state.pdf = build_pdf(res, idx, note=f"현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}")
+            st.session_state.pdf = build_pdf(res, idx, note=f"{weighting} · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}")
             st.session_state.pdf_name = f"주도섹터_{res['last_day']:%Y%m%d}.pdf"
     if st.session_state.get("pdf"):
         st.download_button("⬇️ PDF 받기", st.session_state.pdf, st.session_state.pdf_name,
@@ -311,7 +434,8 @@ with tab_pdf:
 
 # ───────────────────────── 4. 섹터 편집 ─────────────────────────
 with tab4:
-    st.write("섹터와 종목명을 고치거나 행을 추가하세요. 종목명은 상장 이름 그대로 (띄어쓰기는 무시).")
+    st.write("‘내 섹터표’ 모드에서 쓰는 분류입니다. 섹터와 종목명을 고치거나 행을 추가하세요. "
+             "종목명은 상장 이름 그대로 (띄어쓰기는 무시).")
     edited = st.data_editor(st.session_state.sectors, num_rows="dynamic",
                             use_container_width=True, height=480, key="editor")
     c1, c2, c3 = st.columns(3)

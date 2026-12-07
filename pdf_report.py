@@ -65,6 +65,7 @@ def _styles():
         "h": ParagraphStyle("h", fontName=fb, fontSize=12.5, leading=17, spaceBefore=10, spaceAfter=5),
         "h2": ParagraphStyle("h2", fontName=fb, fontSize=10.5, leading=14, spaceBefore=8, spaceAfter=3),
         "body": ParagraphStyle("b", fontName=f, fontSize=9, leading=13.5),
+        "cell": ParagraphStyle("c", fontName=fb, fontSize=8, leading=10),
         "small": ParagraphStyle("sm", fontName=f, fontSize=7.5, leading=10, textColor=colors.HexColor("#666666")),
     }
 
@@ -120,6 +121,13 @@ def _img(fig, width_mm):
     return Image(buf, width=width_mm * mm, height=width_mm * mm * h / w)
 
 
+def fig_bytes(fig, dpi=150) -> bytes:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+    plt.close(fig)
+    return buf.getvalue()
+
+
 def momentum_png(now):
     _fonts()
     fig, ax = plt.subplots(figsize=(7.2, 5.0))
@@ -127,7 +135,7 @@ def momentum_png(now):
     lim = max(abs(c.min()), abs(c.max()), 1)
     sc = ax.scatter(x, y, s=now["점수"].clip(lower=5) * 6, c=c, cmap="RdBu_r", vmin=-lim, vmax=lim,
                     edgecolors="#444444", linewidths=0.5, alpha=0.9)
-    for sec, r in now.iterrows():
+    for sec, r in now[now["순위"] <= 15].iterrows():
         ax.annotate(sec, (r["r12w"], r["r4w"]), fontsize=8, ha="center", va="bottom",
                     xytext=(0, 6), textcoords="offset points")
     ax.axhline(0, ls=":", c="#888888", lw=0.8); ax.axvline(0, ls=":", c="#888888", lw=0.8)
@@ -192,10 +200,10 @@ def build_pdf(res, idx=None, note="") -> bytes:
             f"강세 종목: {lead}", S["body"]))
         E.append(Spacer(1, 4))
 
-    # 2. 전체 순위
-    E.append(Paragraph("2. 전체 섹터 순위", S["h"]))
+    # 2. 섹터 순위 TOP 10
+    E.append(Paragraph("2. 전체 섹터 순위 (10위까지)", S["h"]))
     rows = [["#", "섹터", "점수", "변화", "1일", "1주", "4주", "12주", "20주↑", "정배열", "고점대비", "거래대금"]]
-    for sec, r in now.iterrows():
+    for sec, r in now.head(10).iterrows():
         ch = r["변화"]
         rows.append([int(r["순위"]), sec, f"{r['점수']:.0f}",
                      "" if pd.isna(ch) or ch == 0 else (f"▲{int(ch)}" if ch > 0 else f"▼{int(-ch)}"),
@@ -209,48 +217,56 @@ def build_pdf(res, idx=None, note="") -> bytes:
     # 3. 모멘텀 지도
     E.append(PageBreak())
     E.append(Paragraph("3. 모멘텀 지도", S["h"]))
-    E.append(_img(momentum_png(now), W * 0.95))
+    E.append(_img(momentum_png(now), W * 0.92))
     E.append(Paragraph("오른쪽 위 = 주도 · 왼쪽 위 = 바닥에서 돌아선 초입 후보 · 오른쪽 아래 = 식는 중 · "
-                       "원 크기 = 점수, 색 = 1주 수익률", S["small"]))
+                       "원 크기 = 점수, 색 = 1주 수익률 · 이름은 상위 15개만", S["small"]))
 
-    # 4. 주도섹터 변화
-    hist = res["hist"]
-    if len(hist):
-        E.append(Paragraph("4. 주도섹터 변화", S["h"]))
-        hr = [list(hist.columns)] + hist.iloc[::-1].astype(str).values.tolist()
-        hw = [16] + [(W - 16) / (len(hist.columns) - 1)] * (len(hist.columns) - 1)
-        E.append(_table(hr, [w * mm for w in hw], font_size=8.5))
-        E.append(Paragraph("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호", S["small"]))
-
-    # 5. 주간 수익률
+    # 4. 섹터별 세부 종목 1~3위 (상위 10개 섹터)
     E.append(PageBreak())
-    E.append(Paragraph("5. 섹터별 주간 수익률 (동일가중, %)", S["h"]))
-    E.append(_img(heat_png(res["heat"], now.index.tolist()), W))
-
-    # 6. 섹터별 종목
-    E.append(PageBreak())
-    E.append(Paragraph("6. 섹터별 종목", S["h"]))
+    E.append(Paragraph("4. 섹터별 세부 종목 1·2·3위 (섹터 10위까지)", S["h"]))
     E.append(Paragraph("강도 = 섹터 안에서 1주 30% · 4주 40% · 12주 20% · 거래대금 10% 순위 점수. "
                        "<font color='#d93036'>■</font> 1위  <font color='#e8a33d'>■</font> 2위", S["small"]))
-    head = ["강도", "종목명", "시총(억)", "현재가", "등락", "1주", "4주", "12주", "고점대비", "저점대비", "거래대금", "20주", "정배열"]
-    sw = [10, 27, 17, 15, 13, 13, 13, 14, 15, 15, 14, 10, 11]
+    E.append(Spacer(1, 3))
+    head = ["섹터", "강도", "종목명", "시총(억)", "현재가", "등락", "1주", "4주", "12주", "고점대비", "거래대금"]
+    sw = [28, 8, 25, 15, 13, 12, 12, 12, 13, 13, 12]
     sw = [w * W / sum(sw) * mm for w in sw]
-    for sec, r in now.iterrows():
-        d = sector_stocks(res, sec)
-        rows, bg = [head], {}
-        for _, x in d.iterrows():
+    rows, bg, spans = [head], {}, []
+    for sec, r in now.head(10).iterrows():
+        d = sector_stocks(res, sec).head(3)
+        first = len(rows)
+        for j, (_, x) in enumerate(d.iterrows()):
             k = int(x["강도순위"])
             rows.append([
-                {1: "1위", 2: "2위"}.get(k, ""), x["종목명"],
+                Paragraph(f"<b>{int(r['순위'])}. {sec}</b>", S["cell"]) if j == 0 else "", f"{k}위", x["종목명"],
                 _p(x.get("marcap"), "{:,.0f}"), _p(x.get("price"), "{:,.0f}"), _p(x.get("chg"), "{:+.1f}%"),
-                _p(x["r1w"]), _p(x["r4w"]), _p(x["r12w"]), _p(x["dd52"], "{:.0f}%"), _p(x["up52"], "{:+.0f}%"),
-                _p(x["amt"], "{:.1f}배"), "O" if x["above20"] == True else "", "O" if x["aligned"] == True else ""])
+                _p(x["r1w"]), _p(x["r4w"]), _p(x["r12w"]), _p(x["dd52"], "{:.0f}%"), _p(x["amt"], "{:.1f}배")])
             if k in (1, 2):
                 bg[len(rows) - 1] = GOLD if k == 1 else SILVER
-        title = Paragraph(f"{int(r['순위'])}. {sec}  <font color='#666666' size='8.5'>{r['점수']:.0f}점 · "
-                          f"1주 {_p(r['r1w'])} · 4주 {_p(r['r4w'])}</font>", S["h2"])
-        E.append(KeepTogether([title, _table(rows, sw, num_cols=range(2, 11), color_cols=(4, 5, 6, 7, 8, 9),
-                                             font_size=7.5, row_bg=bg)]))
+        if len(rows) - 1 > first:
+            spans.append((first, len(rows) - 1))
+    t = _table(rows, sw, num_cols=range(3, 11), color_cols=(5, 6, 7, 8, 9), font_size=8, row_bg=bg)
+    extra = []
+    for r0, r1 in spans:
+        extra += [("SPAN", (0, r0), (0, r1)), ("VALIGN", (0, r0), (0, r1), "MIDDLE"),
+                  ("BACKGROUND", (0, r0), (0, r1), colors.white), ("FONTNAME", (0, r0), (0, r1), _fonts()[1]),
+                  ("LINEABOVE", (0, r0), (-1, r0), 0.8, colors.HexColor("#888888"))]
+    t.setStyle(TableStyle(extra))
+    E.append(t)
+
+    # 5. 섹터별 주간 수익률
+    E.append(PageBreak())
+    n_heat = min(15, len(now))
+    E.append(Paragraph(f"5. 섹터별 주간 수익률 (%, 상위 {n_heat}개 섹터)", S["h"]))
+    E.append(_img(heat_png(res["heat"], now.index.tolist()[:n_heat]), W))
+
+    # 6. 주별 주도섹터 변화
+    hist = res["hist"]
+    if len(hist):
+        E.append(Paragraph("6. 주별 주도섹터 변화", S["h"]))
+        hr = [list(hist.columns)] + hist.iloc[::-1].astype(str).values.tolist()
+        hw = [14] + [(W - 14) / (len(hist.columns) - 1)] * (len(hist.columns) - 1)
+        E.append(_table(hr, [w * mm for w in hw], font_size=7.5))
+        E.append(Paragraph("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호", S["small"]))
 
     def footer(canvas, doc_):
         canvas.saveState()
