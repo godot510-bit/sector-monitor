@@ -339,6 +339,38 @@ def stock_table_html(sec):
     return head + body + "</table>"
 
 
+def _mini_table(head, rows, widths):
+    cg = "".join(f'<col style="width:{w}%">' for w in widths)
+    th = "".join(f'<th class="{"l" if i < 2 else ""}">{h}</th>' for i, h in enumerate(head))
+    return (f'<table class="rk-t st-t" style="margin-top:6px"><colgroup>{cg}</colgroup><tr>{th}</tr>'
+            + "".join(rows) + "</table>")
+
+
+def top3_html(sec):
+    """TOP 카드 안: 섹터 1·2·3위 종목의 1·4·12·26·52주 수익률"""
+    d = sector_stocks(res, sec).head(3)
+    rows = [f'<tr class="{ {1: "g1", 2: "g2"}.get(int(x["강도순위"]), "") }"><td class="l">'
+            f'{ {1: "🥇", 2: "🥈", 3: "🥉"}.get(int(x["강도순위"]), "") }</td><td class="l">{x["종목명"]}</td>'
+            + "".join(f'<td>{c(x[k])}</td>' for k in ("r1w", "r4w", "r12w", "r26w", "r52w")) + "</tr>"
+            for _, x in d.iterrows()]
+    return _mini_table(["", "종목", "1주", "4주", "12주", "26주", "52주"], rows, [7, 28, 13, 13, 13, 13, 13])
+
+
+def picks_html(d):
+    """향후 주도 가능성 섹터의 예상 종목 5개"""
+    if d is None or not len(d):
+        return ""
+    rows = []
+    for i, (_, x) in enumerate(d.iterrows(), 1):
+        flag = ("정배열" if x["aligned"] == True else "20주↑" if x["above20"] == True else "")
+        pr = "-" if pd.isna(x.get("price")) else f"{x['price']:,.0f}"
+        rows.append(f'<tr><td class="l">{i}</td><td class="l">{x["종목명"]}</td><td>{pr}</td>'
+                    f'<td>{c(x["r1w"])}</td><td>{c(x["r4w"])}</td><td>{c(x["r12w"])}</td>'
+                    f'<td>{x["amt"]:.1f}배</td><td>{flag}</td></tr>')
+    return _mini_table(["", "예상 종목", "현재가", "1주", "4주", "12주", "거래", "추세"], rows,
+                       [5, 25, 13, 11, 11, 12, 10, 13])
+
+
 with tab_all:
     st.markdown(
         '<style>.st-t{font-size:12px}.st-t tr.g1 td{background:rgba(229,72,77,.13);font-weight:600}'
@@ -357,20 +389,37 @@ with tab_all:
             f'<div class="m-card"><div class="m-top">{int(r["순위"])}. {sec}{tag_new(sec)} '
             f'<span style="font-size:13px;opacity:.7">{r["점수"]:.0f}점 · {tag}</span></div>'
             f'<div class="m-sub">1일 {c(r["1일"])} · 1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 12주 {c(r["r12w"])}<br>'
-            f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배</div></div>',
-            unsafe_allow_html=True)
+            f'20주선 위 {r["breadth"]:.0f}% · 정배열 {r["aligned"]:.0f}% · 거래대금 {r["amt"]:.1f}배</div>'
+            + top3_html(sec) + '</div>', unsafe_allow_html=True)
 
     # 2. 전체 섹터 순위 10위까지
     st.markdown('<div class="ov-h">2. 전체 섹터 순위 (10위까지)</div>', unsafe_allow_html=True)
     st.markdown(ranking_html(10), unsafe_allow_html=True)
 
+    # 3. 향후 주도 가능성 섹터
+    ol = res.get("outlook", pd.DataFrame())
+    st.markdown(f'<div class="ov-h">3. 향후 주도 가능성 섹터 {len(ol)}개</div>', unsafe_allow_html=True)
+    if len(ol):
+        for i, (sec, r) in enumerate(ol.iterrows(), 1):
+            st.markdown(
+                f'<div class="m-card" style="border-color:rgba(59,130,246,.5)"><div class="m-top">🔮 {i}. {sec} '
+                f'<span style="font-size:13px;opacity:.7">가능성 {r["가능성"]:.0f}점 · 현재 {int(r["순위"])}위</span></div>'
+                f'<div class="m-sub">근거: {r["근거"]}<br>1주 {c(r["r1w"])} · 4주 {c(r["r4w"])} · 12주 {c(r["r12w"])} · '
+                f'20주선 위 {r["breadth"]:.0f}% · 거래대금 {r["amt"]:.1f}배</div>'
+                + picks_html(res["outlook_stocks"].get(sec)) + '</div>', unsafe_allow_html=True)
+        st.caption("현재 TOP을 뺀 섹터 중 ‘막 힘이 붙는’ 곳: 최근 상승 가속 25% · 20주선 위 비율 증가 25% · "
+                   "거래대금 증가 20% · 4주간 순위 개선 15% · 1주 15%. 예상 종목 = 섹터 안에서 4주 30% · "
+                   "거래대금 25% · 20주선 위 15% · 정배열 15% · 1주 15%")
+    else:
+        st.caption("데이터가 부족해 계산하지 못했습니다.")
+
     # 3. 모멘텀 지도
-    st.markdown('<div class="ov-h">3. 모멘텀 지도</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ov-h">4. 모멘텀 지도</div>', unsafe_allow_html=True)
     st.image(momentum_image(now), use_container_width=True)
     st.caption("오른쪽 위 = 주도 · 왼쪽 위 = 초입 후보 · 오른쪽 아래 = 식는 중 · 원 크기 = 점수, 색 = 1주")
 
     # 4. 섹터별 세부 종목 1~3위 (섹터 10위까지)
-    st.markdown('<div class="ov-h">4. 섹터별 세부 종목 1·2·3위 (섹터 10위까지)</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ov-h">5. 섹터별 세부 종목 1·2·3위 (섹터 10위까지)</div>', unsafe_allow_html=True)
     rows = ""
     for sec, r in now.head(10).iterrows():
         for j, (_, x) in enumerate(sector_stocks(res, sec).head(3).iterrows()):
@@ -393,11 +442,11 @@ with tab_all:
 
     # 5. 섹터별 주간 수익률
     n_heat = min(15, len(now))
-    st.markdown(f'<div class="ov-h">5. 섹터별 주간 수익률 (상위 {n_heat}개 섹터)</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="ov-h">6. 섹터별 주간 수익률 (상위 {n_heat}개 섹터)</div>', unsafe_allow_html=True)
     st.image(heat_image(res["heat"], tuple(now.index[:n_heat])), use_container_width=True)
 
     # 6. 주별 주도섹터 변화
-    st.markdown('<div class="ov-h">6. 주별 주도섹터 변화</div>', unsafe_allow_html=True)
+    st.markdown('<div class="ov-h">7. 주별 주도섹터 변화</div>', unsafe_allow_html=True)
     lh = res["hist"].iloc[::-1]
     st.markdown(
         '<table class="rk-t" style="font-size:12px"><tr><th class="l" style="width:12%">주</th>'
@@ -408,7 +457,7 @@ with tab_all:
     st.caption("같은 섹터가 2~3주 연속 상위에 남으면 주도섹터로 굳어지는 신호")
 
     if custom:
-        st.markdown('<div class="ov-h">7. 추가 제안 섹터</div>' + sugg_html(), unsafe_allow_html=True)
+        st.markdown('<div class="ov-h">8. 추가 제안 섹터</div>' + sugg_html(), unsafe_allow_html=True)
         st.caption("후보 섹터를 기본 20개와 같은 잣대로 점수 매겨, TOP 진입권·10위권·급상승이면 제안합니다.")
 
 
@@ -548,8 +597,8 @@ with tab_sg:
 
 # ───────────────────────── 📄 PDF ─────────────────────────
 with tab_pdf:
-    st.write("‘📰 브리핑’ 탭과 같은 내용(주도섹터 TOP · 섹터 순위 10위 · 모멘텀 지도 · "
-             "섹터별 1·2·3위 종목 · 주간 수익률 · 주별 주도섹터 변화)을 A4 PDF로 만듭니다.")
+    st.write("‘📰 브리핑’ 탭과 같은 내용(주도섹터 TOP · 섹터 순위 10위 · 향후 주도 가능성 섹터 · 모멘텀 지도 · "
+             "섹터별 1·2·3위 종목 · 주간 수익률 · 주별 주도섹터 변화 · 추가 제안)을 A4 PDF로 만듭니다.")
     if st.button("PDF 만들기", type="primary"):
         with st.spinner("PDF 만드는 중…"):
             st.session_state.pdf = build_pdf(res, idx, note=f"{weighting} · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}",

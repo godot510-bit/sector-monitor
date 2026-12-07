@@ -198,9 +198,20 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
             f"<b>{int(r['순위'])}. {sec}</b>{' <font color=\'#e8a33d\'>[추가]</font>' if sec in recent else ''}  "
             f"<font color='#666666'>{r['점수']:.0f}점 · {tag}</font><br/>"
             f"1일 {_cp(r['1일'])} · 1주 {_cp(r['r1w'])} · 4주 {_cp(r['r4w'])} · 12주 {_cp(r['r12w'])} · "
-            f"20주선 위 {r['breadth']:.0f}% · 정배열 {r['aligned']:.0f}% · 거래대금 {r['amt']:.1f}배<br/>"
-            f"강세 종목: {lead}", S["body"]))
-        E.append(Spacer(1, 4))
+            f"20주선 위 {r['breadth']:.0f}% · 정배열 {r['aligned']:.0f}% · 거래대금 {r['amt']:.1f}배", S["body"]))
+        t3 = sector_stocks(res, sec).head(3)
+        rows = [["강도", "종목", "1주", "4주", "12주", "26주", "52주"]]
+        bg = {}
+        for _, x in t3.iterrows():
+            k = int(x["강도순위"])
+            rows.append([f"{k}위", x["종목명"]] + [_p(x[c]) for c in ("r1w", "r4w", "r12w", "r26w", "r52w")])
+            if k in (1, 2):
+                bg[len(rows) - 1] = GOLD if k == 1 else SILVER
+        tw = [10, 34, 16, 16, 16, 16, 16]
+        E.append(Spacer(1, 2))
+        E.append(_table(rows, [w * W * 0.8 / sum(tw) * mm for w in tw], num_cols=range(2, 7),
+                        color_cols=(2, 3, 4, 5, 6), font_size=7.5, row_bg=bg))
+        E.append(Spacer(1, 6))
 
     # 2. 섹터 순위 TOP 10
     E.append(Paragraph("2. 전체 섹터 순위 (10위까지)", S["h"]))
@@ -216,16 +227,41 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
     bg = {i: GOLD for i in range(1, top_n + 1)}
     E.append(_table(rows, wd, num_cols=range(2, 12), color_cols=(3, 4, 5, 6, 7, 10), row_bg=bg))
 
-    # 3. 모멘텀 지도
+    # 3. 향후 주도 가능성 섹터
+    ol = res.get("outlook")
+    if ol is not None and len(ol):
+        E.append(PageBreak())
+        E.append(Paragraph(f"3. 향후 주도 가능성 섹터 {len(ol)}개", S["h"]))
+        E.append(Paragraph("현재 TOP을 뺀 섹터 중 '막 힘이 붙는' 곳 — 최근 상승 가속 25% · 20주선 위 비율 증가 25% · "
+                           "거래대금 증가 20% · 4주간 순위 개선 15% · 1주 15%", S["small"]))
+        pw = [6, 30, 16, 13, 13, 14, 14, 14]
+        for i, (sec, r) in enumerate(ol.iterrows(), 1):
+            E.append(Paragraph(
+                f"<b>{i}. {sec}</b>  <font color='#666666' size='8.5'>가능성 {r['가능성']:.0f}점 · 현재 {int(r['순위'])}위 · "
+                f"근거: {r['근거']}</font><br/><font size='8.5'>1주 {_cp(r['r1w'])} · 4주 {_cp(r['r4w'])} · "
+                f"12주 {_cp(r['r12w'])} · 20주선 위 {r['breadth']:.0f}% · 거래대금 {r['amt']:.1f}배</font>", S["body"]))
+            d = res["outlook_stocks"].get(sec)
+            if d is not None and len(d):
+                rows = [["", "예상 종목", "현재가", "1주", "4주", "12주", "거래대금", "추세"]]
+                for j, (_, x) in enumerate(d.iterrows(), 1):
+                    rows.append([j, x["종목명"], _p(x.get("price"), "{:,.0f}"), _p(x["r1w"]), _p(x["r4w"]),
+                                 _p(x["r12w"]), _p(x["amt"], "{:.1f}배"),
+                                 "정배열" if x["aligned"] == True else ("20주↑" if x["above20"] == True else "")])
+                E.append(Spacer(1, 2))
+                E.append(_table(rows, [w * W * 0.9 / sum(pw) * mm for w in pw], num_cols=range(2, 7),
+                                color_cols=(3, 4, 5), font_size=7.5))
+            E.append(Spacer(1, 6))
+
+    # 4. 모멘텀 지도
     E.append(PageBreak())
-    E.append(Paragraph("3. 모멘텀 지도", S["h"]))
+    E.append(Paragraph("4. 모멘텀 지도", S["h"]))
     E.append(_img(momentum_png(now), W * 0.92))
     E.append(Paragraph("오른쪽 위 = 주도 · 왼쪽 위 = 바닥에서 돌아선 초입 후보 · 오른쪽 아래 = 식는 중 · "
                        "원 크기 = 점수, 색 = 1주 수익률 · 이름은 상위 15개만", S["small"]))
 
     # 4. 섹터별 세부 종목 1~3위 (상위 10개 섹터)
     E.append(PageBreak())
-    E.append(Paragraph("4. 섹터별 세부 종목 1·2·3위 (섹터 10위까지)", S["h"]))
+    E.append(Paragraph("5. 섹터별 세부 종목 1·2·3위 (섹터 10위까지)", S["h"]))
     E.append(Paragraph("강도 = 섹터 안에서 1주 30% · 4주 40% · 12주 20% · 거래대금 10% 순위 점수. "
                        "<font color='#d93036'>■</font> 1위  <font color='#e8a33d'>■</font> 2위", S["small"]))
     E.append(Spacer(1, 3))
@@ -258,13 +294,13 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
     # 5. 섹터별 주간 수익률
     E.append(PageBreak())
     n_heat = min(15, len(now))
-    E.append(Paragraph(f"5. 섹터별 주간 수익률 (%, 상위 {n_heat}개 섹터)", S["h"]))
+    E.append(Paragraph(f"6. 섹터별 주간 수익률 (%, 상위 {n_heat}개 섹터)", S["h"]))
     E.append(_img(heat_png(res["heat"], now.index.tolist()[:n_heat]), W))
 
     # 6. 주별 주도섹터 변화
     hist = res["hist"]
     if len(hist):
-        E.append(Paragraph("6. 주별 주도섹터 변화", S["h"]))
+        E.append(Paragraph("7. 주별 주도섹터 변화", S["h"]))
         hr = [list(hist.columns)] + hist.iloc[::-1].astype(str).values.tolist()
         hw = [14] + [(W - 14) / (len(hist.columns) - 1)] * (len(hist.columns) - 1)
         E.append(_table(hr, [w * mm for w in hw], font_size=7.5))
@@ -272,7 +308,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
 
     # 7. 추가 제안 섹터 / 분류 밖 급등 종목
     if sugg is not None:
-        E.append(Paragraph("7. 추가 제안 섹터 (기본 섹터로 자동 편입)", S["h"]))
+        E.append(Paragraph("8. 추가 제안 섹터 (기본 섹터로 자동 편입)", S["h"]))
         if len(sugg):
             rows = [["후보 섹터", "이유", "통합순위", "1주", "4주", "20주↑", "거래대금", "강세 종목"]]
             for sec, r in sugg.iterrows():
@@ -283,7 +319,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
         else:
             E.append(Paragraph("이번 주는 기본 섹터를 넘어서는 후보 섹터가 없습니다.", S["body"]))
     if missing is not None and len(missing):
-        E.append(Paragraph("8. 분류 밖 급등 종목 (최근 5거래일)", S["h"]))
+        E.append(Paragraph("9. 분류 밖 급등 종목 (최근 5거래일)", S["h"]))
         rows = [["종목명", "시총(억)", "현재가", "1일", "5일", "20일", "거래소 업종", "제안 섹터"]]
         for _, x in missing.iterrows():
             rows.append([x["name"], _p(x["marcap"], "{:,.0f}"), _p(x["price"], "{:,.0f}"), _p(x["chg"]),

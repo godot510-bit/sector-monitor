@@ -128,6 +128,16 @@ def build():
         star = " 🧩" if sec in recent else ""
         L.append(f"{int(r['순위']):>2}. {html.escape(sec)}{star} {r['점수']:.0f} · {r['r1w']:+.1f}%{chs}")
 
+    ol = res.get("outlook")
+    if ol is not None and len(ol):
+        L.append("\n🔮 <b>향후 주도 가능성 섹터</b>")
+        for i, (sec, r) in enumerate(ol.iterrows(), 1):
+            picks = res["outlook_stocks"].get(sec)
+            names = ", ".join(html.escape(x) for x in picks["종목명"].head(5)) if picks is not None else ""
+            L.append(f"{i}. <b>{html.escape(sec)}</b> (현재 {int(r['순위'])}위) · {html.escape(r['근거'])}")
+            if names:
+                L.append(f"   예상: {names}")
+
     up = now[(now["변화"] >= 5)].index.tolist()
     if up:
         L.append("\n🚀 <b>순위 급상승</b>: " + ", ".join(html.escape(s) for s in up))

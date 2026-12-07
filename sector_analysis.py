@@ -46,6 +46,52 @@ def stock_strength(stocks: pd.DataFrame) -> pd.DataFrame:
     return s
 
 
+# ───────────── 향후 주도 가능성 섹터 ─────────────
+# 이미 1등인 섹터가 아니라 '막 힘이 붙는' 섹터를 찾는다.
+OUTLOOK_W = {"accel": 0.25, "breadth_up": 0.25, "amt": 0.20, "rank_up": 0.15, "r1w": 0.15}
+STOCK_PICK_W = {"r4w": 0.30, "amt": 0.25, "above20": 0.15, "aligned": 0.15, "r1w": 0.15}
+
+
+def future_leaders(members, wc, wa, now, sm, top_n=5, n=5, per=5):
+    """향후 주도 가능성 섹터 n개 (현재 TOP 제외) + 섹터별 예상 종목 per개
+
+    가속도 = 4주 수익률 − 12주 수익률÷3 (최근 속도가 더 빠른가)
+    확산 개선 = 20주선 위 종목 비율이 4주 전보다 얼마나 늘었나
+    거래대금 증가 · 4주간 순위 개선 · 1주 수익률"""
+    if len(wc) < 20:
+        return pd.DataFrame(), {}
+    p4 = sector_table(members, stock_metrics(wc, wa, 4))
+    t = now.copy()
+    t["accel"] = t["r4w"] - t["r12w"] / 3
+    t["breadth_up"] = t["breadth"] - p4["breadth"].reindex(t.index)
+    t["rank_up"] = p4["순위"].reindex(t.index) - t["순위"]
+    pct = pd.DataFrame({c: t[c].rank(pct=True) for c in OUTLOOK_W})
+    t["가능성"] = sum(pct[c].fillna(0.5) * w for c, w in OUTLOOK_W.items()) * 100
+    t = t[t["순위"] > top_n].sort_values("가능성", ascending=False).head(n)
+
+    def why(r):
+        out = []
+        if r["accel"] > 0:
+            out.append("최근 상승 가속")
+        if pd.notna(r["breadth_up"]) and r["breadth_up"] >= 10:
+            out.append(f"20주선 위 +{r['breadth_up']:.0f}%p")
+        if pd.notna(r["amt"]) and r["amt"] >= 1.3:
+            out.append(f"거래대금 {r['amt']:.1f}배")
+        if pd.notna(r["rank_up"]) and r["rank_up"] >= 3:
+            out.append(f"4주간 순위 ▲{int(r['rank_up'])}")
+        return " · ".join(out) or "고르게 개선"
+
+    t["근거"] = t.apply(why, axis=1)
+    picks = {}
+    st = members.merge(sm, left_on="code", right_index=True, how="left")
+    for sec in t.index:
+        g = st[st["섹터"] == sec].copy()
+        sc = pd.DataFrame({c: g[c].astype(float).rank(pct=True) for c in STOCK_PICK_W})
+        g["예상점수"] = sum(sc[c].fillna(0.5) * w for c, w in STOCK_PICK_W.items()) * 100
+        picks[sec] = g.sort_values("예상점수", ascending=False).head(per)
+    return t, picks
+
+
 def compute(members, close, vol, quotes=None, anchor="FRI", drop_partial_after=None,
             hist_weeks=8, heat_weeks=12, top_n=3):
     wc, wa = to_weekly(close, vol, drop_partial_after=drop_partial_after, anchor=anchor)
@@ -62,7 +108,12 @@ def compute(members, close, vol, quotes=None, anchor="FRI", drop_partial_after=N
             quotes, left_on="code", right_index=True, how="left")
     stocks = stock_strength(stocks)
 
+    outlook, outlook_stocks = future_leaders(members, wc, wa, now, sm, top_n=top_n)
+    if quotes is not None:
+        outlook_stocks = {k: v.drop(columns=[c for c in quotes.columns if c in v]).merge(
+            quotes, left_on="code", right_index=True, how="left") for k, v in outlook_stocks.items()}
     return {
+        "outlook": outlook, "outlook_stocks": outlook_stocks,
         "wc": wc, "wa": wa, "sm": sm, "now": now, "stocks": stocks,
         "hist": leader_history(members, wc, wa, weeks=hist_weeks, top=top_n),
         "heat": weekly_sector_returns(members, wc, heat_weeks),

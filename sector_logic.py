@@ -56,7 +56,7 @@ def stock_metrics(wc: pd.DataFrame, wa: pd.DataFrame, k: int = 0) -> pd.DataFram
     lo52 = wc.rolling(52, min_periods=20).min().iloc[-1]
     base_amt = wa.iloc[-11:-1].replace(0, np.nan).mean()
     return pd.DataFrame({
-        "r1w": ret(1), "r4w": ret(4), "r12w": ret(12),
+        "r1w": ret(1), "r4w": ret(4), "r12w": ret(12), "r26w": ret(26), "r52w": ret(52),
         "above20": (last > ma20).where(ma20.notna()),
         "aligned": ((last > ma13) & (ma13 > ma26) & (ma26 > ma52)).where(ma52.notna()),
         "dd52": (last / hi52 - 1) * 100,   # 52주 고점 대비 하락률 (0 이하)
