@@ -182,7 +182,19 @@ def send(text, pdf, fname):
     r.raise_for_status()
 
 
+SENT_FILE = HERE / "last_sent.txt"
+
+
+def today_kst():
+    return pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d")
+
+
 if __name__ == "__main__":
+    # 예약 실행이 여러 번 잡혀 있어도 하루 한 번만 보냄 (수동 실행은 항상 보냄)
+    if os.environ.get("SKIP_IF_SENT") == "1" and SENT_FILE.exists() \
+            and SENT_FILE.read_text().strip() == today_kst():
+        print("오늘 이미 보냄 — 건너뜀")
+        sys.exit(0)
     msg, pdf, fname = build()
     print(msg)
     if "--dry" in sys.argv:
@@ -190,3 +202,4 @@ if __name__ == "__main__":
         print(f"\nPDF 저장: {fname}")
     else:
         send(msg, pdf, fname)
+        SENT_FILE.write_text(today_kst())
