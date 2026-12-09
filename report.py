@@ -1,4 +1,4 @@
-"""주도섹터 모니터 — 텔레그램 데일리 리포트 + PDF (GitHub Actions에서 매일 06:00 실행)
+"""주도섹터 모니터 — 텔레그램 데일리 리포트 + PDF (GitHub Actions에서 월~금 23:00 실행)
 
 환경변수: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, (선택) APP_URL
 로컬 미리보기: python report.py --dry   (메시지 출력 + PDF 파일 저장, 전송 안 함)
@@ -165,7 +165,11 @@ def build():
     if url:
         L.append(f'👉 <a href="{html.escape(url)}">앱에서 자세히 보기</a>')
 
-    pdf = build_pdf(res, idx, sugg=sugg_on if custom else None, missing=missing if len(missing) else None)
+    try:
+        pdf = build_pdf(res, idx, sugg=sugg_on if custom else None, missing=missing if len(missing) else None)
+    except Exception as e:   # PDF가 실패해도 메시지는 보냄
+        print("PDF 실패:", e)
+        pdf = None
     return "\n".join(L), pdf, f"주도섹터_{d0:%Y%m%d}.pdf"
 
 
@@ -177,9 +181,10 @@ def send(text, pdf, fname):
                           data={"chat_id": chat, "text": text[i:i + 4000], "parse_mode": "HTML",
                                 "disable_web_page_preview": "true"}, timeout=30)
         r.raise_for_status()
-    r = requests.post(f"{api}/sendDocument", data={"chat_id": chat},
-                      files={"document": (fname, pdf, "application/pdf")}, timeout=60)
-    r.raise_for_status()
+    if pdf:
+        r = requests.post(f"{api}/sendDocument", data={"chat_id": chat},
+                          files={"document": (fname, pdf, "application/pdf")}, timeout=60)
+        r.raise_for_status()
 
 
 SENT_FILE = HERE / "last_sent.txt"
@@ -198,7 +203,8 @@ if __name__ == "__main__":
     msg, pdf, fname = build()
     print(msg)
     if "--dry" in sys.argv:
-        Path(fname).write_bytes(pdf)
+        if pdf:
+            Path(fname).write_bytes(pdf)
         print(f"\nPDF 저장: {fname}")
     else:
         send(msg, pdf, fname)

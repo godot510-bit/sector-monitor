@@ -171,16 +171,30 @@ def load_listing() -> pd.DataFrame:
         return df
     except Exception as e:
         LISTING_NOTE.update(note=f"네이버 실패: {e}")
+    def pick(df, names):
+        for n in names:
+            if n in df.columns:
+                return df[n]
+        return np.nan
+
     try:
-        df = fdr.StockListing("KRX").rename(columns={"Code": "code", "Name": "name", "Market": "market",
-                                                      "Close": "price", "ChagesRatio": "chg"})
-        df["marcap"] = pd.to_numeric(df["Marcap"], errors="coerce") / 1e8
+        raw = fdr.StockListing("KRX")
+        df = pd.DataFrame({
+            "code": pick(raw, ["Code", "Symbol"]), "name": pick(raw, ["Name"]),
+            "market": pick(raw, ["Market"]), "price": pick(raw, ["Close", "Price"]),
+            "chg": pick(raw, ["ChagesRatio", "ChangesRatio", "ChangeRatio", "ChgRatio", "Chg"]),
+            "marcap": pd.to_numeric(pick(raw, ["Marcap", "MarketCap"]), errors="coerce") / 1e8,
+        })
         LISTING_NOTE["source"] = "KRX"
     except Exception:
-        df = fdr.StockListing("KRX-DESC").rename(columns={"Code": "code", "Name": "name", "Market": "market"})
+        raw = fdr.StockListing("KRX-DESC")
+        df = pd.DataFrame({"code": pick(raw, ["Code", "Symbol"]), "name": pick(raw, ["Name"]),
+                           "market": pick(raw, ["Market"])})
         df["price"] = df["chg"] = df["marcap"] = np.nan
         LISTING_NOTE["source"] = "KRX-DESC"
-    for col in ("price", "chg", "marcap"):   # 글자로 들어오는 경우 숫자로
+    for col in ("price", "chg", "marcap"):   # 칸이 없거나 글자로 들어와도 숫자로
+        if col not in df:
+            df[col] = np.nan
         df[col] = pd.to_numeric(df[col].astype(str).str.replace(",", "").str.replace("%", ""), errors="coerce")
     return df[["code", "name", "market", "price", "chg", "marcap"]]
 
