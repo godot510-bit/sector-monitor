@@ -6,6 +6,7 @@
 """
 import re
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import FinanceDataReader as fdr
 import numpy as np
@@ -119,10 +120,17 @@ def krx_sectors():
 
 
 def krx_industry():
-    """code → 거래소 업종명 (분류 밖 종목의 섹터 제안용)"""
+    """code → 업종명 (분류 밖 종목의 섹터 제안용) — 실패하면 저장된 사본"""
     try:
-        return krx_sectors().rename(columns={"섹터": "업종"})
+        df = krx_sectors().rename(columns={"섹터": "업종"})
+        if len(df) > 500:
+            _save(df, INDUSTRY_CACHE)
+        return df
     except Exception:
+        cache = _read_cache(INDUSTRY_CACHE)
+        if cache is not None and len(cache):
+            cache["code"] = cache["code"].str.zfill(6)
+            return cache[["업종", "code"]]
         return pd.DataFrame(columns=["업종", "code"])
 
 
@@ -161,10 +169,46 @@ def naver_upjong():
 
 # ───────────── 상장목록 (네이버 → FDR 순으로 시도) ─────────────
 LISTING_NOTE = {"source": "", "note": ""}
+HERE = Path(__file__).parent
+LISTING_CACHE = HERE / "listing_cache.csv"     # 종목 목록 사본 (받기 실패 시 사용)
+INDUSTRY_CACHE = HERE / "industry_cache.csv"   # 종목별 업종 사본
+
+
+def _save(df, path):
+    try:
+        df.to_csv(path, index=False, encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _read_cache(path):
+    try:
+        return pd.read_csv(path, dtype={"code": str})
+    except Exception:
+        return None
 
 
 def load_listing() -> pd.DataFrame:
-    """code, name, market, price, chg, marcap(억) — 네이버 → KRX → KRX-DESC 순"""
+    """code, name, market, price, chg, marcap(억) — 네이버 → KRX → KRX-DESC → 저장된 사본 순"""
+    try:
+        df = _load_listing_live()
+        if len(df) > 500:
+            _save(df, LISTING_CACHE)
+        return df
+    except Exception as e:
+        cache = _read_cache(LISTING_CACHE)
+        if cache is None or cache.empty:
+            raise RuntimeError(f"종목 목록을 받지 못했고 사본(listing_cache.csv)도 없음: {e}")
+        LISTING_NOTE.update(source="사본(listing_cache.csv)",
+                            note=LISTING_NOTE.get("note", "") + f" / 실시간 목록 실패: {e}")
+        cache["code"] = cache["code"].str.zfill(6)
+        for col in ("price", "chg", "marcap"):
+            cache[col] = pd.to_numeric(cache.get(col), errors="coerce")
+        cache["price"] = cache["chg"] = np.nan   # 옛 값은 쓰지 않음 (시세에서 다시 계산)
+        return cache[["code", "name", "market", "price", "chg", "marcap"]]
+
+
+def _load_listing_live() -> pd.DataFrame:
     try:
         df = naver_market_sum()
         LISTING_NOTE.update(source="네이버", note="")
