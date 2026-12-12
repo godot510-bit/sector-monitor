@@ -1,0 +1,161 @@
+
+1) 전 종목 목록 — 네이버 옛 페이지 시도…
+[GET] https://finance.naver.com/sise/sise_market_sum.naver?sosok=0&page=1
+  → https://stock.naver.com/market/stock/kr/stocklist/capitalization · 101,414바이트
+  앞부분: <link rel="stylesheet" href="https://financial-vn.pstatic.net/s
+[GET] https://finance.naver.com/sise/sise_market_sum.naver?sosok=1&page=1
+  → https://stock.naver.com/market/stock/kr/stocklist/capitalization · 101,414바이트
+  앞부분: <link rel="stylesheet" href="https://financial-vn.pstatic.net/s
+   0개
+
+1) 전 종목 목록 — 네이버 새 데이터 시도…
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=1&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=1&pageSize=100 · 197,125바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"005930","reutersCode":"005930","stockName":"삼성전자","sosok":"0","closePrice":"179,500","compareToPreviousClosePrice":"-7,400","compareToPreviousPrice":{"code":"5","t
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=2&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=2&pageSize=100 · 186,462바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"000880","reutersCode":"000880","stockName":"한화","sosok":"0","closePrice":"93,000","compareToPreviousClosePrice":"-2,800","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=3&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=3&pageSize=100 · 181,119바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"279570","reutersCode":"279570","stockName":"케이뱅크","sosok":"0","closePrice":"5,110","compareToPreviousClosePrice":"-60","compareToPreviousPrice":{"code":"5","text":
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=4&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=4&pageSize=100 · 174,842바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"000210","reutersCode":"000210","stockName":"DL","sosok":"0","closePrice":"47,400","compareToPreviousClosePrice":"-2,300","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=5&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=5&pageSize=100 · 176,316바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"489250","reutersCode":"489250","stockName":"KODEX 미국배당다우존스","sosok":"0","closePrice":"12,520","compareToPreviousClosePrice":"-185","compareToPreviousPrice":{"code":"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=6&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=6&pageSize=100 · 176,286바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"434730","reutersCode":"434730","stockName":"HANARO 원자력iSelect","sosok":"0","closePrice":"39,515","compareToPreviousClosePrice":"-1,990","compareToPreviousPrice":{"co
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=7&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=7&pageSize=100 · 172,160바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"190620","reutersCode":"190620","stockName":"ACE 단기통안채","sosok":"0","closePrice":"102,870","compareToPreviousClosePrice":"15","compareToPreviousPrice":{"code":"2","te
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=8&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=8&pageSize=100 · 165,480바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"472920","reutersCode":"472920","stockName":"HK 종합채권(AA-이상)액티브","sosok":"0","closePrice":"102,475","compareToPreviousClosePrice":"295","compareToPreviousPrice":{"code
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=9&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=9&pageSize=100 · 163,135바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"053210","reutersCode":"053210","stockName":"스카이라이프","sosok":"0","closePrice":"3,910","compareToPreviousClosePrice":"-15","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=10&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=10&pageSize=100 · 161,113바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"377190","reutersCode":"377190","stockName":"디앤디플랫폼리츠","sosok":"0","closePrice":"1,633","compareToPreviousClosePrice":"-17","compareToPreviousPrice":{"code":"5","te
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=11&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=11&pageSize=100 · 160,538바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"003520","reutersCode":"003520","stockName":"영진약품","sosok":"0","closePrice":"640","compareToPreviousClosePrice":"-13","compareToPreviousPrice":{"code":"5","text":"하
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=12&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=12&pageSize=100 · 160,483바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etn","itemCode":"520099","reutersCode":"520099","stockName":"미래에셋 인버스 2X 반도체 ETN","sosok":"0","closePrice":"5,145","compareToPreviousClosePrice":"675","compareToPreviousPrice":{"code
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=13&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=13&pageSize=100 · 160,396바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etn","itemCode":"530055","reutersCode":"530055","stockName":"삼성 레버리지 금 선물 ETN(H)","sosok":"0","closePrice":"74,155","compareToPreviousClosePrice":"-4,945","compareToPreviousPrice":{"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=14&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=14&pageSize=100 · 160,321바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"0246X0","reutersCode":"0246X0","stockName":"SOL 글로벌DRAM반도체플러스","sosok":"0","closePrice":"6,200","compareToPreviousClosePrice":"-375","compareToPreviousPrice":{"code"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=15&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=15&pageSize=100 · 161,246바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"0098Z0","reutersCode":"0098Z0","stockName":"FOCUS 200","sosok":"0","closePrice":"67,620","compareToPreviousClosePrice":"-3,880","compareToPreviousPrice":{"code":"5",
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=16&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=16&pageSize=100 · 160,558바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"196030","reutersCode":"196030","stockName":"ACE 일본TOPIX레버리지(H)","sosok":"0","closePrice":"75,955","compareToPreviousClosePrice":"-4,925","compareToPreviousPrice":{"c
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=17&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=17&pageSize=100 · 160,801바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"256750","reutersCode":"256750","stockName":"KODEX 차이나심천ChiNext(합성)","sosok":"0","closePrice":"10,005","compareToPreviousClosePrice":"-55","compareToPreviousPrice":{"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=18&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=18&pageSize=100 · 161,126바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"105780","reutersCode":"105780","stockName":"RISE 5대그룹주","sosok":"0","closePrice":"12,500","compareToPreviousClosePrice":"-560","compareToPreviousPrice":{"code":"5","
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=19&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=19&pageSize=100 · 161,133바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"002690","reutersCode":"002690","stockName":"동일제강","sosok":"0","closePrice":"1,000","compareToPreviousClosePrice":"-18","compareToPreviousPrice":{"code":"5","text":
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=20&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=20&pageSize=100 · 161,500바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"453820","reutersCode":"453820","stockName":"KODEX 인도Nifty50레버리지(합성)","sosok":"0","closePrice":"12,395","compareToPreviousClosePrice":"-55","compareToPreviousPrice":{
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=21&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=21&pageSize=100 · 161,172바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etn","itemCode":"570125","reutersCode":"570125","stockName":"한투 솔랙티브레버리지금선물 ETN","sosok":"0","closePrice":"13,380","compareToPreviousClosePrice":"-875","compareToPreviousPrice":{"cod
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=22&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=22&pageSize=100 · 161,261바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"0120X0","reutersCode":"0120X0","stockName":"유진 챔피언중단기크레딧 X클래스","sosok":"0","closePrice":"10,080","compareToPreviousClosePrice":"10","compareToPreviousPrice":{"code
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=23&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=23&pageSize=100 · 160,785바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etn","itemCode":"610106","reutersCode":"610106","stockName":"메리츠 인버스 국채30년 ETN B","sosok":"0","closePrice":"8,830","compareToPreviousClosePrice":"-150","compareToPreviousPrice":{"cod
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=24&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=24&pageSize=100 · 160,297바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"457930","reutersCode":"457930","stockName":"BNK 미래전략기술액티브","sosok":"0","closePrice":"23,710","compareToPreviousClosePrice":"-860","compareToPreviousPrice":{"code":"5
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=25&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=25&pageSize=100 · 145,727바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[{"stockType":"domestic","stockEndType":"etf","itemCode":"256450","reutersCode":"256450","stockName":"PLUS 심천차이넥스트(합성)","sosok":"0","closePrice":"9,595","compareToPreviousClosePrice":"-180","compareToPreviousPrice":{"code":
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=26&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSPI?page=26&pageSize=100 · 169바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSPI","stocks":[],"totalCount":2491,"page":26,"pageSize":100,"localOpenTimeDesc":"","marketStatus":"CLOSE"}
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=1&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=1&pageSize=100 · 191,574바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"196170","reutersCode":"196170","stockName":"알테오젠","sosok":"1","closePrice":"170,300","compareToPreviousClosePrice":"-9,800","compareToPreviousPrice":{"code":"5","
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=2&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=2&pageSize=100 · 186,047바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"281740","reutersCode":"281740","stockName":"레이크머티리얼즈","sosok":"1","closePrice":"12,530","compareToPreviousClosePrice":"-380","compareToPreviousPrice":{"code":"5",
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=3&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=3&pageSize=100 · 182,549바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"101160","reutersCode":"101160","stockName":"월덱스","sosok":"1","closePrice":"24,100","compareToPreviousClosePrice":"-750","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=4&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=4&pageSize=100 · 177,623바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"200670","reutersCode":"200670","stockName":"휴메딕스","sosok":"1","closePrice":"23,000","compareToPreviousClosePrice":"-700","compareToPreviousPrice":{"code":"5","tex
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=5&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=5&pageSize=100 · 171,471바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"013120","reutersCode":"013120","stockName":"동원개발","sosok":"1","closePrice":"2,020","compareToPreviousClosePrice":"-45","compareToPreviousPrice":{"code":"5","text"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=6&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=6&pageSize=100 · 163,927바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"088800","reutersCode":"088800","stockName":"에이스테크","sosok":"1","closePrice":"2,000","compareToPreviousClosePrice":"18","compareToPreviousPrice":{"code":"2","text"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=7&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=7&pageSize=100 · 161,277바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"147830","reutersCode":"147830","stockName":"제룡산업","sosok":"1","closePrice":"6,010","compareToPreviousClosePrice":"-110","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=8&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=8&pageSize=100 · 160,096바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"318060","reutersCode":"318060","stockName":"그래피","sosok":"1","closePrice":"8,800","compareToPreviousClosePrice":"-600","compareToPreviousPrice":{"code":"5","text"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=9&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=9&pageSize=100 · 159,311바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"298540","reutersCode":"298540","stockName":"더네이쳐홀딩스","sosok":"1","closePrice":"5,570","compareToPreviousClosePrice":"-90","compareToPreviousPrice":{"code":"5","te
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=10&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=10&pageSize=100 · 159,101바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"067570","reutersCode":"067570","stockName":"엔브이에이치코리아","sosok":"1","closePrice":"1,613","compareToPreviousClosePrice":"25","compareToPreviousPrice":{"code":"2","t
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=11&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=11&pageSize=100 · 159,116바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"054040","reutersCode":"054040","stockName":"한국컴퓨터","sosok":"1","closePrice":"3,680","compareToPreviousClosePrice":"-40","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=12&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=12&pageSize=100 · 159,067바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"418250","reutersCode":"418250","stockName":"시큐레터","sosok":"1","closePrice":"6,550","compareToPreviousClosePrice":"0","compareToPreviousPrice":{"code":"3","text":"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=13&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=13&pageSize=100 · 158,966바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"053980","reutersCode":"053980","stockName":"오상자이엘","sosok":"1","closePrice":"2,220","compareToPreviousClosePrice":"-5","compareToPreviousPrice":{"code":"5","text"
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=14&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=14&pageSize=100 · 158,961바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"148930","reutersCode":"148930","stockName":"에이치와이티씨","sosok":"1","closePrice":"3,405","compareToPreviousClosePrice":"-20","compareToPreviousPrice":{"code":"5","te
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=15&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=15&pageSize=100 · 158,947바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"318410","reutersCode":"318410","stockName":"비비씨","sosok":"1","closePrice":"5,340","compareToPreviousClosePrice":"140","compareToPreviousPrice":{"code":"2","text":
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=16&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=16&pageSize=100 · 158,707바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"139670","reutersCode":"139670","stockName":"키네마스터","sosok":"1","closePrice":"1,739","compareToPreviousClosePrice":"3","compareToPreviousPrice":{"code":"2","text":
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=17&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=17&pageSize=100 · 158,856바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"237750","reutersCode":"237750","stockName":"피앤씨테크","sosok":"1","closePrice":"3,170","compareToPreviousClosePrice":"-30","compareToPreviousPrice":{"code":"5","text
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=18&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=18&pageSize=100 · 158,860바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"0101C0","reutersCode":"0101C0","stockName":"하나36호스팩","sosok":"1","closePrice":"1,961","compareToPreviousClosePrice":"-7","compareToPreviousPrice":{"code":"5","tex
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=19&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=19&pageSize=100 · 56,702바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[{"stockType":"domestic","stockEndType":"stock","itemCode":"224060","reutersCode":"224060","stockName":"더코디","sosok":"1","closePrice":"1,699","compareToPreviousClosePrice":"0","compareToPreviousPrice":{"code":"3","text":"보
+[GET] https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=20&pageSize=100
+  → https://m.stock.naver.com/api/stocks/marketValue/KOSDAQ?page=20&pageSize=100 · 170바이트
+  앞부분: {"stockListSortType":"MARKET_VALUE","stockListCategoryType":"KOSDAQ","stocks":[],"totalCount":1836,"page":20,"pageSize":100,"localOpenTimeDesc":"","marketStatus":"CLOSE"}
+   3,883개
+
+2) 거래소 KIND 목록 시도 (업종 포함)…
+   실패: The read operation timed out
+
+3) 네이버 업종 분류 시도…
+[GET] https://finance.naver.com/sise/sise_group.naver?type=upjong
+  → https://stock.naver.com/market/stock/kr/industry · 99,958바이트
+  앞부분: <link rel="stylesheet" href="https://financial-vn.pstatic.net/s
+   0개
+
+→ listing_cache.csv 저장 (3,883개)
