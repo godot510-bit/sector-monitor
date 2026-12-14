@@ -1,4 +1,4 @@
-"""주도섹터 모니터 — 텔레그램 데일리 리포트 + PDF (GitHub Actions에서 월~금 23:00 실행)
+"""주도섹터 모니터 — 텔레그램 데일리 리포트 + PDF (GitHub Actions에서 월~금 16:30 실행)
 
 환경변수: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, (선택) APP_URL
 로컬 미리보기: python report.py --dry   (메시지 출력 + PDF 파일 저장, 전송 안 함)
@@ -14,7 +14,7 @@ import requests
 
 import data
 from sector_analysis import (build_universe, compute, load_promoted, missing_stocks, missing_universe,
-                      promote_sectors, recent_promoted, sector_stocks, suggest_sectors)
+                      promote_sectors, recent_promoted, sector_stocks, suggest_sectors, theme_additions)
 
 HERE = Path(__file__).parent
 from pdf_report import build_pdf
@@ -36,6 +36,39 @@ def build():
     sectors = pd.read_csv(Path(__file__).parent / "sectors.csv", dtype=str)
     cand_path = Path(__file__).parent / "candidates.csv"
     cands = pd.read_csv(cand_path, dtype=str) if cand_path.exists() else pd.DataFrame(columns=["섹터", "종목명"])
+
+    # 네이버 테마 → 섹터 자동 편입 (theme_map.csv의 키워드로 연결)
+    theme_added = []
+    if os.environ.get("AUTO_PROMOTE", "1") == "1" and (HERE / "theme_map.csv").exists():
+        try:
+            themes = data.load_themes()
+            print("테마 출처:", data.THEME_NOTE)
+            theme_added = theme_additions(themes, pd.read_csv(HERE / "theme_map.csv", dtype=str),
+                                          sectors, cands, listing, per_day=int(os.environ.get("THEME_PER_DAY", 5)))
+        except Exception as e:
+            print("테마 편입 실패:", e)
+        if theme_added:
+            base_set = set(sectors["섹터"])
+            for sec, nm, th in theme_added:
+                row = pd.DataFrame({"섹터": [sec], "종목명": [nm]})
+                if sec in base_set:
+                    sectors = pd.concat([sectors, row], ignore_index=True)
+                else:
+                    cands = pd.concat([cands, row], ignore_index=True)
+            sectors.to_csv(HERE / "sectors.csv", index=False)
+            cands.to_csv(HERE / "candidates.csv", index=False)
+            log_path = HERE / "added_stocks.csv"
+            try:
+                log0 = pd.read_csv(log_path, dtype=str)
+            except Exception:
+                log0 = pd.DataFrame(columns=["종목명", "섹터", "편입일", "근거"])
+            log0 = pd.concat([log0, pd.DataFrame({"종목명": [n for _, n, _ in theme_added],
+                                                  "섹터": [s for s, _, _ in theme_added],
+                                                  "편입일": str(date.today()),
+                                                  "근거": [f"네이버 테마: {t}" for _, _, t in theme_added]})],
+                             ignore_index=True)
+            log0.to_csv(log_path, index=False)
+            print("테마 편입:", theme_added)
     print("상장목록 출처:", data.LISTING_NOTE)
     upjong, src = None, "내 섹터표"
     if os.environ.get("SECTOR_MODE", "custom") != "custom":
@@ -87,9 +120,39 @@ def build():
         uni = missing_universe(listing, set(codes), min_cap=int(os.environ.get("MISSING_CAP", 3000)))
         if len(uni):
             mcl, _ = data.load_prices(tuple(sorted(uni["code"])), (date.today() - timedelta(days=60)).isoformat())
-            missing = missing_stocks(uni, mcl, data.krx_industry(), pd.concat([members, cand_members]), top=10)
+            missing = missing_stocks(uni, mcl, data.krx_industry(), pd.concat([members, cand_members]),
+                                     top=10, sector_close=close)
     except Exception as e:
         print("분류 밖 종목 찾기 실패:", e)
+
+    # 분류 밖 급등 종목 → 주가가 같이 움직이는 섹터에 자동 편입 (상관 0.55 이상)
+    added = []
+    if custom and len(missing) and os.environ.get("AUTO_PROMOTE", "1") == "1":
+        log_path = HERE / "added_stocks.csv"
+        try:
+            log = pd.read_csv(log_path, dtype=str)
+        except Exception:
+            log = pd.DataFrame(columns=["종목명", "섹터", "편입일", "근거"])
+        for _, x in missing.iterrows():
+            sec = x["제안섹터"]
+            if (not sec or pd.isna(x["상관"]) or x["상관"] < 0.55 or x["r5d"] <= 0
+                    or not str(x["근거"]).startswith("주가 동조")):
+                continue
+            row = pd.DataFrame({"섹터": [sec], "종목명": [x["name"]]})
+            if sec in set(sectors["섹터"]) and x["name"] not in set(sectors["종목명"]):
+                sectors = pd.concat([sectors, row], ignore_index=True)
+            elif sec in set(cands["섹터"]) and x["name"] not in set(cands["종목명"]):
+                cands = pd.concat([cands, row], ignore_index=True)
+            else:
+                continue
+            added.append((x["name"], sec))
+            log = pd.concat([log, pd.DataFrame({"종목명": [x["name"]], "섹터": [sec], "편입일": [str(date.today())],
+                                                "근거": [x["근거"]]})], ignore_index=True)
+        if added:
+            sectors.to_csv(HERE / "sectors.csv", index=False)
+            cands.to_csv(HERE / "candidates.csv", index=False)
+            log.to_csv(log_path, index=False)
+            print("종목 자동 편입:", added)
 
     idx = {}
     for nm, sym in (("코스피", "KS11"), ("코스닥", "KQ11")):
@@ -154,10 +217,24 @@ def build():
         if recent:
             L.append("   🧩 표시 = 최근 2주 안에 편입된 섹터")
 
+    if theme_added:
+        L.append("\n🏷️ <b>네이버 테마로 섹터 편입</b>")
+        by = {}
+        for sec, nm, _ in theme_added:
+            by.setdefault(sec, []).append(nm)
+        for sec, names in by.items():
+            L.append(f"· {html.escape(sec)}: " + ", ".join(html.escape(n) for n in names))
+
     if len(missing):
         L.append("\n🔍 <b>분류 밖 급등 종목</b> (5일)")
+        done = dict(added)
         for _, x in missing.head(7).iterrows():
-            tip = f" → {html.escape(x['제안섹터'])}" if x["제안섹터"] else (f" · {html.escape(x['업종'])}" if x["업종"] else "")
+            if x["name"] in done:
+                tip = f" → <b>{html.escape(done[x['name']])}</b> 편입 ✅"
+            elif x["제안섹터"]:
+                tip = f" → {html.escape(x['제안섹터'])}? ({html.escape(x['근거'])})"
+            else:
+                tip = " · 새 섹터 후보"
             L.append(f"· {html.escape(x['name'])} {x['r5d']:+.1f}%{tip}")
 
     L.append("\n📄 전체 내용은 첨부 PDF")

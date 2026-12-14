@@ -264,3 +264,112 @@ def load_index(sym, start):
         return fdr.DataReader(sym, start)["Close"]
     except Exception:
         return pd.Series(dtype=float)
+
+
+# ───────────── 네이버 테마 (섹터 자동 편입용) ─────────────
+THEME_CACHE = HERE / "theme_cache.csv"
+THEME_NOTE = {"source": "", "note": ""}
+
+
+def _dict_lists(obj):
+    """JSON 안의 '딕셔너리 목록'을 모두 찾아냄 (응답 구조가 바뀌어도 동작하게)"""
+    if isinstance(obj, list):
+        if obj and all(isinstance(x, dict) for x in obj):
+            yield obj
+        for x in obj:
+            yield from _dict_lists(x)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            yield from _dict_lists(v)
+
+
+def _pick(d, keys):
+    for k in keys:
+        if d.get(k) not in (None, ""):
+            return d[k]
+    return None
+
+
+def _themes_json():
+    hdr = {**UA, "Referer": "https://m.stock.naver.com/"}
+    groups = []
+    for page in range(1, 10):
+        r = requests.get(f"https://m.stock.naver.com/api/stocks/theme?page={page}&pageSize=100", headers=hdr, timeout=15)
+        r.raise_for_status()
+        new = 0
+        for lst in _dict_lists(r.json()):
+            for it in lst:
+                no, nm = _pick(it, ["no", "themeNo", "groupNo", "id"]), _pick(it, ["name", "themeName", "groupName"])
+                if no and nm and (no, nm) not in groups:
+                    groups.append((str(no), str(nm))); new += 1
+        if new == 0:
+            break
+    if not groups:
+        raise RuntimeError("테마 목록(JSON)이 비어 있음")
+
+    def one(g):
+        no, nm = g
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stocks/theme/{no}?page=1&pageSize=100", headers=hdr, timeout=15)
+            out = []
+            for lst in _dict_lists(r.json()):
+                for it in lst:
+                    code = str(_pick(it, ["itemCode", "code", "reutersCode"]) or "")[:6]
+                    if re.fullmatch(r"\d{6}", code):
+                        out.append((nm, code, _pick(it, ["stockName", "itemName", "name"]) or ""))
+            return out
+        except Exception:
+            return []
+
+    with ThreadPoolExecutor(8) as ex:
+        rows = [r for part in ex.map(one, groups) for r in part]
+    return rows
+
+
+THEME_LINK = re.compile(r'sise_group_detail\.naver\?type=theme&(?:amp;)?no=(\d+)["\'][^>]*>(.*?)</a>', re.S)
+
+
+def _themes_html():
+    groups, seen = [], set()
+    for page in range(1, 15):
+        found = THEME_LINK.findall(_get(f"{NAVER}/sise/theme.naver?&page={page}"))
+        new = [(no, TAG.sub("", nm).strip()) for no, nm in found if no not in seen]
+        if not new:
+            break
+        for no, nm in new:
+            seen.add(no); groups.append((no, nm))
+    if not groups:
+        raise RuntimeError("테마 목록(HTML)이 비어 있음")
+
+    def one(g):
+        no, nm = g
+        try:
+            html = _section(_get(f"{NAVER}/sise/sise_group_detail.naver?type=theme&no={no}"), "type_5")
+            return [(nm, code, name.strip()) for code, name in ITEM.findall(html)]
+        except Exception:
+            return []
+
+    with ThreadPoolExecutor(8) as ex:
+        return [r for part in ex.map(one, groups) for r in part]
+
+
+def load_themes():
+    """(테마, code, name) — 네이버 새 데이터 → 옛 페이지 → 저장된 사본 순"""
+    notes = []
+    for label, fn in (("네이버 새 데이터", _themes_json), ("네이버 옛 페이지", _themes_html)):
+        try:
+            rows = fn()
+            if len(rows) > 300:
+                df = pd.DataFrame(rows, columns=["테마", "code", "name"]).drop_duplicates(["테마", "code"])
+                _save(df, THEME_CACHE)
+                THEME_NOTE.update(source=label, note="; ".join(notes))
+                return df
+            notes.append(f"{label}: {len(rows)}개뿐")
+        except Exception as e:
+            notes.append(f"{label}: {e}")
+    cache = _read_cache(THEME_CACHE)
+    THEME_NOTE.update(source="사본(theme_cache.csv)" if cache is not None else "없음", note="; ".join(notes))
+    if cache is None:
+        return pd.DataFrame(columns=["테마", "code", "name"])
+    cache["code"] = cache["code"].str.zfill(6)
+    return cache

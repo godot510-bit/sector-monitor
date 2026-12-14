@@ -1,4 +1,6 @@
 """주도섹터 모니터 — 앱·PDF·텔레그램이 같이 쓰는 분석 묶음"""
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -167,14 +169,30 @@ def suggest_sectors(base, cand, close, vol, anchor="FRI", drop_partial_after=Non
 
 def missing_universe(listing, covered_codes, min_cap=3000):
     """분류(기본+후보)에 없는 시총 min_cap억 이상 보통주"""
-    d = listing[listing["marcap"] >= min_cap]
+    has_cap = listing["marcap"].notna().mean() > 0.5
+    d = listing[listing["marcap"] >= min_cap] if has_cap else listing
     d = d[~d["code"].isin(set(covered_codes))]
     d = d[~d["name"].str.contains(r"스팩|리츠|우$|우B$|우\(전환\)$|[0-9]우$", regex=True, na=False)]
     return d
 
 
-def missing_stocks(universe, close, industry=None, combo=None, top=15):
-    """분류 밖 급등 종목: 최근 5거래일 상승률 상위. industry(code→업종)로 들어갈 섹터를 제안."""
+# 코스닥 '소속부' 같은 것은 업종이 아님
+NOT_INDUSTRY = re.compile(r"(기업부|소속부|관리종목|투자주의|SPAC|스팩|^\s*$|^nan$)")
+
+
+def clean_industry(industry):
+    if industry is None or not len(industry):
+        return pd.DataFrame(columns=["업종", "code"])
+    d = industry.copy()
+    d["업종"] = d["업종"].astype(str).str.strip()
+    return d[~d["업종"].str.contains(NOT_INDUSTRY)]
+
+
+def missing_stocks(universe, close, industry=None, combo=None, top=15, sector_close=None, min_corr=0.45):
+    """분류 밖 급등 종목: 최근 5거래일 상승률 상위 + 들어갈 섹터 제안.
+
+    제안섹터 = 최근 60거래일 동안 일간 등락이 가장 비슷하게 움직인 섹터 (상관계수).
+    상관이 약하면(min_corr 미만) 같은 업종 종목이 많은 섹터로, 그것도 없으면 '새 섹터 후보'."""
     cols = [c for c in universe["code"] if c in close.columns]
     if not cols:
         return pd.DataFrame()
@@ -185,13 +203,36 @@ def missing_stocks(universe, close, industry=None, combo=None, top=15):
     df = df.sort_values("r5d", ascending=False).head(top)
     df["업종"] = ""
     df["제안섹터"] = ""
-    if industry is not None and len(industry):
-        ind = industry.drop_duplicates("code").set_index("code")["업종"]
+    df["상관"] = np.nan
+    df["근거"] = ""
+
+    # 1) 주가가 같이 움직이는 섹터
+    if sector_close is not None and combo is not None and len(combo):
+        sr = sector_close.pct_change(fill_method=None).iloc[-60:]
+        sec_ret = pd.DataFrame({s: sr[[x for x in g["code"] if x in sr.columns]].mean(axis=1)
+                                for s, g in combo.groupby("섹터") if any(x in sr.columns for x in g["code"])})
+        mr = c.pct_change(fill_method=None).reindex(sec_ret.index)
+        for code in df.index:
+            if code in mr and mr[code].notna().sum() >= 20:
+                cr = sec_ret.corrwith(mr[code]).dropna()
+                if len(cr):
+                    df.loc[code, "상관"] = cr.max()
+                    if cr.max() >= min_corr:
+                        df.loc[code, "제안섹터"] = cr.idxmax()
+                        df.loc[code, "근거"] = f"주가 동조 {cr.max():.2f}"
+
+    # 2) 업종이 같은 종목이 많은 섹터 (소속부는 업종 아님 → 제외)
+    ind_df = clean_industry(industry)
+    if len(ind_df):
+        ind = ind_df.drop_duplicates("code").set_index("code")["업종"]
         df["업종"] = ind.reindex(df.index).fillna("")
         if combo is not None and len(combo):
             m = combo.assign(업종=combo["code"].map(ind)).dropna(subset=["업종"])
             best = m.groupby("업종")["섹터"].agg(lambda s: s.value_counts().index[0])
-            df["제안섹터"] = df["업종"].map(best).fillna("")
+            need = df["제안섹터"] == ""
+            df.loc[need, "제안섹터"] = df.loc[need, "업종"].map(best).fillna("")
+            df.loc[need & (df["제안섹터"] != ""), "근거"] = "같은 업종"
+    df.loc[df["제안섹터"] == "", "근거"] = "새 섹터 후보"
     return df.reset_index().rename(columns={"index": "code"})
 
 
@@ -227,3 +268,43 @@ def promote_sectors(names, sectors, cands, promoted, reasons, today):
     promoted = pd.concat([promoted, pd.DataFrame(
         {"섹터": names, "편입일": str(today), "이유": [reasons.get(n, "") for n in names]})], ignore_index=True)
     return sectors, cands, promoted
+
+
+# ───────────── 네이버 테마 → 섹터 자동 편입 ─────────────
+def _n(s):
+    return str(s).replace(" ", "").upper()
+
+
+def theme_additions(themes, theme_map, sectors, cands, listing, per_day=5, min_cap=1000):
+    """섹터와 연결된 네이버 테마의 종목 중 아직 그 섹터에 없는 종목 → [(섹터, 종목명, 테마)]
+
+    theme_map: 섹터, 테마 키워드 (쉼표 구분, '-키워드'는 제외)
+    하루에 섹터당 per_day개까지, 시총 큰 순 (시총 min_cap억 이상, 시총 정보가 있을 때)."""
+    if themes is None or themes.empty or theme_map is None or theme_map.empty:
+        return []
+    lst = listing.drop_duplicates("code").set_index("code")
+    has_cap = lst["marcap"].notna().mean() > 0.5
+    tnames = themes["테마"].astype(str).unique()
+    out = []
+    for _, m in theme_map.iterrows():
+        sec = str(m["섹터"]).strip()
+        table = sectors if sec in set(sectors["섹터"]) else cands if sec in set(cands["섹터"]) else None
+        if table is None:
+            continue
+        kws = [k.strip() for k in str(m["테마 키워드"]).split(",") if k.strip()]
+        inc = [_n(k) for k in kws if not k.startswith("-")]
+        exc = [_n(k[1:]) for k in kws if k.startswith("-")]
+        hit = [t for t in tnames if any(k in _n(t) for k in inc) and not any(k in _n(t) for k in exc)]
+        if not hit:
+            continue
+        have = {_n(x) for x in table.loc[table["섹터"] == sec, "종목명"]}
+        cand = themes[themes["테마"].isin(hit)].drop_duplicates("code")
+        cand = cand[cand["code"].isin(lst.index)]
+        cand = cand.assign(종목명=cand["code"].map(lst["name"]), cap=cand["code"].map(lst["marcap"]))
+        cand = cand[~cand["종목명"].map(_n).isin(have)]
+        cand = cand[~cand["종목명"].str.contains(r"스팩|리츠|우$|우B$", regex=True, na=False)]
+        if has_cap:
+            cand = cand[cand["cap"] >= min_cap]
+        cand = cand.sort_values("cap", ascending=False, na_position="last").head(per_day)
+        out += [(sec, r["종목명"], r["테마"]) for _, r in cand.iterrows()]
+    return out
