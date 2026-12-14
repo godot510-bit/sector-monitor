@@ -55,4 +55,4 @@ jobs:
           git diff --cached --quiet && { echo "변경 없음"; exit 0; }
           git commit -m "데일리 리포트 $(TZ=Asia/Seoul date +%F)"
           git pull --rebase -q || true
-          git pus
+          git push
