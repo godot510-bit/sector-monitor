@@ -161,6 +161,8 @@ def build():
             idx[nm] = (s.iloc[-1], (s.iloc[-1] / s.iloc[-2] - 1) * 100)
 
     d0 = res["last_day"]
+    global LAST_DAY
+    LAST_DAY = f"{d0:%Y-%m-%d}"
     L = [f"📊 <b>주도섹터 모니터</b>  {d0:%m/%d}({WD[d0.weekday()]}) 마감 · {src}"]
     for nm, (v, ch) in idx.items():
         L.append(f"{nm} {v:,.2f} {pct(ch, 2)}")
@@ -265,19 +267,53 @@ def send(text, pdf, fname):
 
 
 SENT_FILE = HERE / "last_sent.txt"
+LAST_DAY = None
 
 
 def today_kst():
     return pd.Timestamp.now(tz="Asia/Seoul").strftime("%Y-%m-%d")
 
 
+def latest_trading_day():
+    """코스피 지수의 마지막 날짜 = 가장 최근 장이 열린 날 (가벼운 확인용)"""
+    try:
+        s = data.load_index("KS11", (date.today() - timedelta(days=20)).isoformat()).dropna()
+        return f"{s.index[-1]:%Y-%m-%d}" if len(s) else None
+    except Exception:
+        return None
+
+
 if __name__ == "__main__":
-    # 예약 실행이 여러 번 잡혀 있어도 하루 한 번만 보냄 (수동 실행은 항상 보냄)
-    if os.environ.get("SKIP_IF_SENT") == "1" and SENT_FILE.exists() \
-            and SENT_FILE.read_text().strip() == today_kst():
-        print("오늘 이미 보냄 — 건너뜀")
-        sys.exit(0)
+    # 발송 규칙 (예약 실행)
+    #   저녁 16~22시: '오늘 장 마감' 데이터로 보냄 (16:31 첫 시도, 못 보내면 22시 전까지 재시도)
+    #   다음 날 아침 4~9시: 전날 못 보냈으면 전날 장 마감분을 보냄
+    #   그 밖의 시간(장중·밤 10시 이후·새벽)에는 보내지 않음 · 같은 장 날짜는 한 번만 보냄
+    #   수동 실행(Run workflow)은 언제든 보냄
+    scheduled = os.environ.get("SKIP_IF_SENT") == "1"
+    sent_day = SENT_FILE.read_text().strip() if SENT_FILE.exists() else ""
+    if scheduled:
+        now = pd.Timestamp.now(tz="Asia/Seoul")
+        evening, morning = 16 <= now.hour < 22, 4 <= now.hour < 9
+        if not (evening or morning):
+            print(f"지금 {now:%H:%M} — 발송 시간(16~22시, 다음 날 4~9시)이 아니라 건너뜀")
+            sys.exit(0)
+        day = latest_trading_day()
+        if evening and day and day != today_kst():
+            print(f"오늘({today_kst()}) 장 마감 데이터가 아직 없음 (마지막 {day}) — 다음 시도 때 다시")
+            sys.exit(0)
+        if day and day == sent_day:
+            print(f"{day} 장 마감분은 이미 보냄 — 건너뜀")
+            sys.exit(0)
     msg, pdf, fname = build()
+    if scheduled:
+        if evening and LAST_DAY != today_kst():
+            print(f"마지막 시세 날짜 {LAST_DAY} — 오늘 장 마감 데이터가 아직 없어 건너뜀")
+            sys.exit(0)
+        if LAST_DAY == sent_day:
+            print(f"{LAST_DAY} 장 마감분은 이미 보냄 — 건너뜀")
+            sys.exit(0)
+        if morning:
+            msg = msg.replace("마감", "마감 (어제 못 보낸 분)", 1)
     print(msg)
     if "--dry" in sys.argv:
         if pdf:
@@ -285,4 +321,4 @@ if __name__ == "__main__":
         print(f"\nPDF 저장: {fname}")
     else:
         send(msg, pdf, fname)
-        SENT_FILE.write_text(today_kst())
+        SENT_FILE.write_text(LAST_DAY or today_kst())   # 보낸 '장 날짜'를 기록
