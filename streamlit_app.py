@@ -469,30 +469,45 @@ with tab_all:
 
 
 # ───────────────────────── 📊 순위 추이 (최근 13주) ─────────────────────────
-BUMP_COLORS = ["#e5484d", "#3b82f6", "#f5a623", "#30a46c", "#8e4ec6", "#0091ff", "#e93d82", "#12a594",
-               "#ad7f58", "#6e56cf", "#ff8b3e", "#3e63dd", "#7d8a00", "#d6409f", "#0d74ce", "#9a6700"]
-
-
-def bump_fig(hist, top):
+def bump_fig(hist, top, lead=None):
+    """순위 추이: 현재 순위 안 = 순위별 색, 최근 4주 안 탈락 = 진한 회색, 그 전 = 옅은 회색"""
     import plotly.graph_objects as go
+    from pdf_report import GRAY_OLD, GRAY_RECENT, RANK_COL, bump_groups, entered_top, streak
     fig = go.Figure()
     if hist is None or hist.empty:
         return fig
     xs = [f"{d:%m/%d}" for d in hist.index]
-    order = sorted(hist.columns, key=lambda c: (hist[c].first_valid_index(), hist[c].min()))
-    for i, sec in enumerate(order):
+    last = len(xs) - 1
+    cur, rec, old = bump_groups(hist)
+    fig.add_vrect(x0=last - 3.5, x1=last + 0.5, fillcolor="#fff4e5", opacity=0.6, line_width=0, layer="below")
+    for sec in old:
+        fig.add_trace(go.Scatter(x=xs, y=hist[sec].tolist(), mode="lines", line=dict(color=GRAY_OLD, width=1.5),
+                                 connectgaps=False, hovertemplate=f"{sec}<br>%{{x}} · %{{y}}위<extra></extra>"))
+    for sec in rec:
         y = hist[sec].tolist()
-        on = [v == v for v in y]   # NaN이 아니면 True
-        text = [sec if on[j] and (j == 0 or not on[j - 1] or j == len(y) - 1) else "" for j in range(len(y))]
-        col = BUMP_COLORS[i % len(BUMP_COLORS)]
-        fig.add_trace(go.Scatter(
-            x=xs, y=y, name=sec, mode="lines+markers+text", text=text, textposition="top center",
-            textfont=dict(size=11, color=col), line=dict(color=col, width=3), marker=dict(size=9, color=col),
-            connectgaps=False, hovertemplate=f"{sec}<br>%{{x}} · %{{y}}위<extra></extra>"))
-    fig.update_yaxes(range=[top + 0.6, 0.3], tickvals=list(range(1, top + 1)),
-                     ticktext=[f"{i}위" for i in range(1, top + 1)], gridcolor="rgba(128,128,128,.2)")
+        j = max(i for i, v in enumerate(y) if v == v)
+        mark = " ★TOP 진입" if lead is not None and entered_top(sec, hist, lead) else ""
+        fig.add_trace(go.Scatter(x=xs, y=y, mode="lines+markers", line=dict(color=GRAY_RECENT, width=2),
+                                 marker=dict(size=6, color=GRAY_RECENT), connectgaps=False,
+                                 hovertemplate=f"{sec}<br>%{{x}} · %{{y}}위<extra></extra>"))
+        fig.add_annotation(x=xs[j], y=y[j], text=f"{sec} ↓탈락{mark}", showarrow=False, xanchor="left",
+                           yanchor="top", xshift=4, yshift=-4, font=dict(size=10, color="#777"))
+    for sec in cur:
+        y = hist[sec].tolist()
+        r = int(y[-1])
+        col = RANK_COL.get(r, "#444")
+        n = streak(y)
+        tag = "신규" if n == 1 else f"{n}주 연속"
+        star = " ★" if lead is not None and entered_top(sec, hist, lead) else ""
+        fig.add_trace(go.Scatter(x=xs, y=y, mode="lines+markers", line=dict(color=col, width=4),
+                                 marker=dict(size=10, color=col, line=dict(color="white", width=1.5)),
+                                 connectgaps=False, hovertemplate=f"{sec}<br>%{{x}} · %{{y}}위<extra></extra>"))
+        fig.add_annotation(x=xs[-1], y=r, text=f"<b>{r}위 {sec}</b> ({tag}){star}", showarrow=False,
+                           xanchor="left", xshift=10, font=dict(size=12, color=col))
+    fig.update_yaxes(range=[top + 0.6, 0.4], tickvals=list(range(1, top + 1)),
+                     ticktext=[f"{i}위" for i in range(1, top + 1)], gridcolor="rgba(128,128,128,.15)")
     fig.update_xaxes(type="category", showgrid=False)
-    fig.update_layout(height=430, margin=dict(l=6, r=6, t=10, b=6), showlegend=False, dragmode=False,
+    fig.update_layout(height=440, margin=dict(l=6, r=170, t=10, b=6), showlegend=False, dragmode=False,
                       hovermode="closest")
     return fig
 
@@ -505,11 +520,12 @@ with tab_rk:
         st.markdown(f'<div class="ov-h">주도섹터 TOP {top_n} — 최근 {len(lh)}주 ({lh.index[0]:%m/%d} → '
                     f'{lh.index[-1]:%m/%d})</div>', unsafe_allow_html=True)
         st.plotly_chart(bump_fig(lh, top_n), use_container_width=True, config={"displayModeBar": False})
-        st.caption("선이 이어지는 동안 TOP 안에 있었고, 끊기면 TOP 밖으로 나간 것 · 위로 갈수록 상위")
+        st.caption("🔴1위 🟠2위 🔵3위 🟢4위 🟣5위 = 지금 TOP 안 · 진한 회색 = 최근 4주 안에 탈락 · "
+                   "옅은 회색 = 그 전에 탈락 · 주황 배경 = 최근 4주")
         st.markdown(f'<div class="ov-h">향후 주도 가능성 {top_n} — 최근 {len(oh)}주</div>', unsafe_allow_html=True)
-        st.plotly_chart(bump_fig(oh, top_n), use_container_width=True, config={"displayModeBar": False})
-        st.caption("처음 후보로 나온 주부터 그려지고, 후보에서 빠지면 선이 끊깁니다 · "
-                   "후보 → TOP으로 넘어가는 섹터가 주도섹터로 자라는 섹터입니다")
+        st.plotly_chart(bump_fig(oh, top_n, lead=lh), use_container_width=True, config={"displayModeBar": False})
+        st.caption("색 = 지금 후보 · 회색 = 후보에서 빠짐 · ★TOP 진입 = 후보였다가 실제 TOP에 든 섹터 "
+                   "(예측이 맞은 것)")
         with st.expander("주별 순위 표로 보기"):
             def table(h):
                 rows = []

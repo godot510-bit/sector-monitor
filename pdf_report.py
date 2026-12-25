@@ -174,8 +174,43 @@ PALETTE = ["#e5484d", "#3b82f6", "#f5a623", "#30a46c", "#8e4ec6", "#0091ff", "#e
            "#2b9a66", "#c2298a", "#5b5bd6", "#a35829"]
 
 
-def bump_png(hist, top=5, title=""):
-    """주간 순위 추이 (선그래프): 순위 안에 든 주만 선이 이어지고, 빠지면 끊김"""
+RANK_COL = {1: "#d62728", 2: "#ff7f0e", 3: "#1f77b4", 4: "#2ca02c", 5: "#9467bd"}
+GRAY_RECENT, GRAY_OLD = "#9e9e9e", "#d4d4d4"
+
+
+def bump_groups(hist, recent_weeks=4):
+    """현재 순위 안(cur) · 최근 4주 안에 탈락(rec) · 그 전에 탈락(old)"""
+    cur, rec, old = [], [], []
+    for sec in hist.columns:
+        y = hist[sec].astype(float).values
+        if not np.isnan(y[-1]):
+            cur.append(sec)
+        elif np.any(~np.isnan(y[-recent_weeks:])):
+            rec.append(sec)
+        else:
+            old.append(sec)
+    return sorted(cur, key=lambda s: hist[s].iloc[-1]), rec, old
+
+
+def streak(y):
+    n = 0
+    for v in reversed(list(y)):
+        if v != v:   # NaN
+            break
+        n += 1
+    return n
+
+
+def entered_top(sec, hist, lead):
+    """향후 후보로 처음 나온 뒤, 실제 TOP 안에 든 적이 있는가"""
+    if lead is None or lead.empty or sec not in lead.columns:
+        return False
+    first = hist[sec].first_valid_index()
+    return bool(lead.loc[lead.index >= first, sec].notna().any())
+
+
+def bump_png(hist, top=5, title="", lead=None, recent_weeks=4):
+    """주간 순위 추이: 현재 순위 안 = 순위별 색(1위 빨강·2위 주황…), 최근 4주 안 탈락 = 진한 회색, 그 전 = 옅은 회색"""
     _fonts()
     fig, ax = plt.subplots(figsize=(12, 4.0))
     if hist is None or hist.empty:
@@ -183,30 +218,42 @@ def bump_png(hist, top=5, title=""):
         ax.axis("off")
         return fig
     x = np.arange(len(hist))
-    order = sorted(hist.columns, key=lambda c: (hist[c].first_valid_index(), hist[c].min()))
-    for i, sec in enumerate(order):
+    last = len(hist) - 1
+    ax.axvspan(last - recent_weeks + 0.5, last + 0.5, color="#fff4e5", zorder=0)
+    ax.text(last - recent_weeks / 2 + 0.5, top + 0.5, "최근 4주", ha="center", fontsize=8, color="#b26a00")
+    cur, rec, old = bump_groups(hist, recent_weeks)
+    for sec in old:
+        ax.plot(x, hist[sec].astype(float).values, "-", color=GRAY_OLD, lw=1.2, zorder=1)
+    for sec in rec:
         y = hist[sec].astype(float).values
-        col = PALETTE[i % len(PALETTE)]
-        ax.plot(x, y, "-o", color=col, lw=2.4, ms=6.5, markeredgecolor="white", markeredgewidth=1, zorder=3)
-        # 구간마다 시작점과 끝점에 섹터 이름
-        on = ~np.isnan(y)
-        starts = [j for j in range(len(y)) if on[j] and (j == 0 or not on[j - 1])]
-        ends = [j for j in range(len(y)) if on[j] and (j == len(y) - 1 or not on[j + 1])]
-        for j in starts:
-            ax.annotate(sec, (x[j], y[j]), xytext=(-6, 7), textcoords="offset points", fontsize=7.5,
-                        color=col, ha="right" if j > 0 else "left", fontweight="bold")
-        for j in ends:
-            if j not in starts or j == len(y) - 1:
-                ax.annotate(sec if j == len(y) - 1 else "", (x[j], y[j]), xytext=(7, -3),
-                            textcoords="offset points", fontsize=8, color=col, fontweight="bold")
-    ax.set_ylim(top + 0.6, 0.4)
+        ax.plot(x, y, "-o", color=GRAY_RECENT, lw=1.8, ms=4, zorder=2)
+        j = max(i for i in range(len(y)) if not np.isnan(y[i]))
+        ax.annotate(f"{sec} ↓탈락", (x[j], y[j]), xytext=(5, -10), textcoords="offset points",
+                    fontsize=7.5, color="#777777")
+    for sec in cur:
+        y = hist[sec].astype(float).values
+        r = int(y[-1])
+        col = RANK_COL.get(r, "#444444")
+        ax.plot(x, y, "-o", color=col, lw=3.2, ms=7.5, markeredgecolor="white", markeredgewidth=1.2, zorder=4)
+        n = streak(y)
+        tag = "신규" if n == 1 else f"{n}주 연속"
+        star = " ★TOP 진입" if lead is not None and entered_top(sec, hist, lead) else ""
+        ax.annotate(f"{r}위 {sec}  ({tag}){star}", (x[-1], y[-1]), xytext=(10, -3), textcoords="offset points",
+                    fontsize=9.5, color=col, fontweight="bold")
+    if lead is not None:   # 후보였다가 TOP에 들어간 뒤 후보에서 빠진 섹터도 표시
+        for sec in rec:
+            if entered_top(sec, hist, lead):
+                y = hist[sec].astype(float).values
+                j = max(i for i in range(len(y)) if not np.isnan(y[i]))
+                ax.annotate("★TOP 진입", (x[j], y[j]), xytext=(5, 4), textcoords="offset points",
+                            fontsize=7.5, color="#d62728", fontweight="bold")
+    ax.set_ylim(top + 0.7, 0.4)
     ax.set_yticks(range(1, top + 1))
     ax.set_yticklabels([f"{i}위" for i in range(1, top + 1)], fontsize=9)
     ax.set_xticks(x)
     ax.set_xticklabels([f"{d:%m/%d}" for d in hist.index], fontsize=8.5)
-    ax.set_xlim(-0.6, len(x) - 1 + 1.8)
-    ax.grid(axis="y", color="#e6e6e6", lw=0.8)
-    ax.grid(axis="x", color="#f2f2f2", lw=0.6)
+    ax.set_xlim(-0.5, last + 3.4)
+    ax.grid(axis="y", color="#eeeeee", lw=0.8)
     for sp in ("top", "right", "left"):
         ax.spines[sp].set_visible(False)
     if title:
@@ -385,9 +432,10 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
         E.append(Paragraph(f"주간 순위 추이 — 최근 {len(lh)}주 ({lh.index[0]:%m/%d} → {lh.index[-1]:%m/%d})", S["h"]))
         E.append(_img(bump_png(lh, top_n, f"주도섹터 TOP {top_n}"), LWmm * 0.86))
         if oh is not None and len(oh):
-            E.append(_img(bump_png(oh, top_n, f"향후 주도 가능성 {top_n}"), LWmm * 0.86))
-        E.append(Paragraph("선이 이어지는 동안 순위 안에 있었고, 끊기면 순위 밖으로 나간 것 · 위로 갈수록 상위 · "
-                           "향후 주도 가능성은 처음 나온 주부터 그려짐", S["small"]))
+            E.append(_img(bump_png(oh, top_n, f"향후 주도 가능성 {top_n}", lead=lh), LWmm * 0.86))
+        E.append(Paragraph("색 = 지금 순위 안(1위 빨강 · 2위 주황 · 3위 파랑 · 4위 초록 · 5위 보라) · "
+                           "진한 회색 = 최근 4주 안에 탈락 · 옅은 회색 = 그 전에 탈락 · "
+                           "★TOP 진입 = 향후 후보였다가 실제 TOP에 든 섹터", S["small"]))
 
     def footer(canvas, doc_):
         canvas.saveState()
