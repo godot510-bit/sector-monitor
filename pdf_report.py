@@ -209,7 +209,7 @@ def entered_top(sec, hist, lead):
     return bool(lead.loc[lead.index >= first, sec].notna().any())
 
 
-def bump_png(hist, top=5, title="", lead=None, recent_weeks=4):
+def bump_png(hist, top=5, title="", lead=None, recent_weeks=4, label_weeks=13):
     """주간 순위 추이: 현재 순위 안 = 순위별 색(1위 빨강·2위 주황…), 최근 4주 안 탈락 = 진한 회색, 그 전 = 옅은 회색"""
     _fonts()
     fig, ax = plt.subplots(figsize=(12, 4.0))
@@ -223,7 +223,16 @@ def bump_png(hist, top=5, title="", lead=None, recent_weeks=4):
     ax.text(last - recent_weeks / 2 + 0.5, top + 0.5, "최근 4주", ha="center", fontsize=8, color="#b26a00")
     cur, rec, old = bump_groups(hist, recent_weeks)
     for sec in old:
-        ax.plot(x, hist[sec].astype(float).values, "-", color=GRAY_OLD, lw=1.2, zorder=1)
+        y = hist[sec].astype(float).values
+        ax.plot(x, y, "-", color=GRAY_OLD, lw=1.2, zorder=1)
+        # 최근 3달(13주) 안에 순위에 있었던 섹터는 처음처럼 구간마다 이름 표시
+        on = ~np.isnan(y)
+        if on[-label_weeks:].any():
+            ax.plot(x, y, "o", color=GRAY_OLD, ms=4, zorder=1)
+            for j in range(len(y)):
+                if on[j] and (j == 0 or not on[j - 1]):
+                    ax.annotate(sec, (x[j], y[j]), xytext=(-4, 6), textcoords="offset points",
+                                fontsize=7, color="#a8a8a8", ha="left" if j == 0 else "right")
     for sec in rec:
         y = hist[sec].astype(float).values
         ax.plot(x, y, "-o", color=GRAY_RECENT, lw=1.8, ms=4, zorder=2)
@@ -434,7 +443,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
         if oh is not None and len(oh):
             E.append(_img(bump_png(oh, top_n, f"향후 주도 가능성 {top_n}", lead=lh), LWmm * 0.86))
         E.append(Paragraph("색 = 지금 순위 안(1위 빨강 · 2위 주황 · 3위 파랑 · 4위 초록 · 5위 보라) · "
-                           "진한 회색 = 최근 4주 안에 탈락 · 옅은 회색 = 그 전에 탈락 · "
+                           "진한 회색 = 최근 4주 안에 탈락 · 옅은 회색 = 그 전에 탈락(이름 표시) · "
                            "★TOP 진입 = 향후 후보였다가 실제 TOP에 든 섹터", S["small"]))
 
     def footer(canvas, doc_):

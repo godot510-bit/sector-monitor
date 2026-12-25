@@ -481,7 +481,13 @@ def bump_fig(hist, top, lead=None):
     cur, rec, old = bump_groups(hist)
     fig.add_vrect(x0=last - 3.5, x1=last + 0.5, fillcolor="#fff4e5", opacity=0.6, line_width=0, layer="below")
     for sec in old:
-        fig.add_trace(go.Scatter(x=xs, y=hist[sec].tolist(), mode="lines", line=dict(color=GRAY_OLD, width=1.5),
+        y = hist[sec].tolist()
+        on = [v == v for v in y]
+        recent2m = any(on[-13:])   # 최근 3달(13주) 안에 순위에 있었으면 이름 표시
+        text = [sec if recent2m and on[j] and (j == 0 or not on[j - 1]) else "" for j in range(len(y))]
+        fig.add_trace(go.Scatter(x=xs, y=y, mode="lines+markers+text" if recent2m else "lines", text=text,
+                                 textposition="top center", textfont=dict(size=10, color="#a8a8a8"),
+                                 line=dict(color=GRAY_OLD, width=1.5), marker=dict(size=5, color=GRAY_OLD),
                                  connectgaps=False, hovertemplate=f"{sec}<br>%{{x}} · %{{y}}위<extra></extra>"))
     for sec in rec:
         y = hist[sec].tolist()
@@ -521,7 +527,7 @@ with tab_rk:
                     f'{lh.index[-1]:%m/%d})</div>', unsafe_allow_html=True)
         st.plotly_chart(bump_fig(lh, top_n), use_container_width=True, config={"displayModeBar": False})
         st.caption("🔴1위 🟠2위 🔵3위 🟢4위 🟣5위 = 지금 TOP 안 · 진한 회색 = 최근 4주 안에 탈락 · "
-                   "옅은 회색 = 그 전에 탈락 · 주황 배경 = 최근 4주")
+                   "옅은 회색 = 그 전에 탈락 (이름 표시) · 주황 배경 = 최근 4주")
         st.markdown(f'<div class="ov-h">향후 주도 가능성 {top_n} — 최근 {len(oh)}주</div>', unsafe_allow_html=True)
         st.plotly_chart(bump_fig(oh, top_n, lead=lh), use_container_width=True, config={"displayModeBar": False})
         st.caption("색 = 지금 후보 · 회색 = 후보에서 빠짐 · ★TOP 진입 = 후보였다가 실제 TOP에 든 섹터 "
