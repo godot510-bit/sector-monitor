@@ -256,8 +256,9 @@ def sugg_html():
         f'거래대금 {r["amt"]:.1f}배<br>강세: {r["강세종목"]}</div></div>' for s, r in sugg_on.iterrows())
 
 
-tab_m, tab_all, tab1, tab2, tab3, tab_sg, tab_pdf, tab4 = st.tabs(
-    ["📱 모바일", "📰 브리핑", "🏆 주도섹터", "🔎 섹터별 종목", "📈 주간 흐름", "🧩 추가 제안", "📄 PDF", "✏️ 섹터 편집"])
+tab_m, tab_all, tab_rk, tab1, tab2, tab3, tab_sg, tab_pdf, tab4 = st.tabs(
+    ["📱 모바일", "📰 브리핑", "📊 순위 추이", "🏆 주도섹터", "🔎 섹터별 종목", "📈 주간 흐름", "🧩 추가 제안",
+     "📄 PDF", "✏️ 섹터 편집"])
 
 # ───────────────────────── 📱 모바일 ─────────────────────────
 with tab_m:
@@ -467,6 +468,58 @@ with tab_all:
         st.caption("후보 섹터를 기본 20개와 같은 잣대로 점수 매겨, TOP 진입권·10위권·급상승이면 제안합니다.")
 
 
+# ───────────────────────── 📊 순위 추이 (최근 13주) ─────────────────────────
+BUMP_COLORS = ["#e5484d", "#3b82f6", "#f5a623", "#30a46c", "#8e4ec6", "#0091ff", "#e93d82", "#12a594",
+               "#ad7f58", "#6e56cf", "#ff8b3e", "#3e63dd", "#7d8a00", "#d6409f", "#0d74ce", "#9a6700"]
+
+
+def bump_fig(hist, top):
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    if hist is None or hist.empty:
+        return fig
+    xs = [f"{d:%m/%d}" for d in hist.index]
+    order = sorted(hist.columns, key=lambda c: (hist[c].first_valid_index(), hist[c].min()))
+    for i, sec in enumerate(order):
+        y = hist[sec].tolist()
+        on = [v == v for v in y]   # NaN이 아니면 True
+        text = [sec if on[j] and (j == 0 or not on[j - 1] or j == len(y) - 1) else "" for j in range(len(y))]
+        col = BUMP_COLORS[i % len(BUMP_COLORS)]
+        fig.add_trace(go.Scatter(
+            x=xs, y=y, name=sec, mode="lines+markers+text", text=text, textposition="top center",
+            textfont=dict(size=11, color=col), line=dict(color=col, width=3), marker=dict(size=9, color=col),
+            connectgaps=False, hovertemplate=f"{sec}<br>%{{x}} · %{{y}}위<extra></extra>"))
+    fig.update_yaxes(range=[top + 0.6, 0.3], tickvals=list(range(1, top + 1)),
+                     ticktext=[f"{i}위" for i in range(1, top + 1)], gridcolor="rgba(128,128,128,.2)")
+    fig.update_xaxes(type="category", showgrid=False)
+    fig.update_layout(height=430, margin=dict(l=6, r=6, t=10, b=6), showlegend=False, dragmode=False,
+                      hovermode="closest")
+    return fig
+
+
+with tab_rk:
+    lh, oh = res.get("lead_hist"), res.get("outlook_hist")
+    if lh is None or lh.empty:
+        st.info("순위 추이를 그릴 데이터가 부족합니다.")
+    else:
+        st.markdown(f'<div class="ov-h">주도섹터 TOP {top_n} — 최근 {len(lh)}주 ({lh.index[0]:%m/%d} → '
+                    f'{lh.index[-1]:%m/%d})</div>', unsafe_allow_html=True)
+        st.plotly_chart(bump_fig(lh, top_n), use_container_width=True, config={"displayModeBar": False})
+        st.caption("선이 이어지는 동안 TOP 안에 있었고, 끊기면 TOP 밖으로 나간 것 · 위로 갈수록 상위")
+        st.markdown(f'<div class="ov-h">향후 주도 가능성 {top_n} — 최근 {len(oh)}주</div>', unsafe_allow_html=True)
+        st.plotly_chart(bump_fig(oh, top_n), use_container_width=True, config={"displayModeBar": False})
+        st.caption("처음 후보로 나온 주부터 그려지고, 후보에서 빠지면 선이 끊깁니다 · "
+                   "후보 → TOP으로 넘어가는 섹터가 주도섹터로 자라는 섹터입니다")
+        with st.expander("주별 순위 표로 보기"):
+            def table(h):
+                rows = []
+                for d, r in h.iterrows():
+                    r = r.dropna().sort_values()
+                    rows.append({"주": f"{d:%m/%d}", **{f"{int(v)}위": k for k, v in r.items()}})
+                return pd.DataFrame(rows)
+            st.dataframe(table(lh), hide_index=True, use_container_width=True)
+            st.dataframe(table(oh), hide_index=True, use_container_width=True)
+
 # ───────────────────────── 1. 주도섹터 ─────────────────────────
 with tab1:
     st.subheader(f"이번 주 주도섹터 TOP {top_n}")
@@ -568,7 +621,8 @@ with tab_sg:
         st.divider()
         st.subheader("② 분류 밖 급등 종목")
         st.caption("기본·후보 섹터 어디에도 없는 종목 중 최근 5거래일 상승률 상위. "
-                   "거래소 업종이 같은 기존 종목을 보고 들어갈 섹터를 제안합니다.")
+                   "최근 60거래일 주가가 가장 비슷하게 움직인 섹터를 제안합니다 (주가 동조 0.55 이상이면 "
+                   "리포트 때 자동 편입). 코스닥 소속부(기술성장기업부 등)는 업종으로 쓰지 않습니다.")
         mc = st.select_slider("대상 최소 시총(억)", [1000, 2000, 3000, 5000, 10000], value=3000, key="mc_missing")
         if st.button("분류 밖 급등 종목 찾기", type="primary"):
             st.session_state.find_missing = True
@@ -577,11 +631,11 @@ with tab_sg:
             with st.spinner("시장 전체에서 찾는 중… (1~2분)"):
                 uni, cl, ind = find_missing(covered, mc)
             combo = pd.concat([members, cand_members], ignore_index=True)
-            ms = missing_stocks(uni, cl, ind, combo, top=20)
+            ms = missing_stocks(uni, cl, ind, combo, top=20, sector_close=close)
             if ms.empty:
                 st.warning("시총 정보를 받지 못해 찾을 수 없습니다 (상장목록 출처 확인 필요).")
             else:
-                st.dataframe(ms[["name", "marcap", "price", "chg", "r5d", "r20d", "업종", "제안섹터"]],
+                st.dataframe(ms[["name", "marcap", "price", "chg", "r5d", "r20d", "제안섹터", "근거", "업종"]],
                              hide_index=True, use_container_width=True,
                              column_config={
                                  "name": "종목명",
@@ -604,7 +658,8 @@ with tab_sg:
 # ───────────────────────── 📄 PDF ─────────────────────────
 with tab_pdf:
     st.write("‘📰 브리핑’ 탭과 같은 내용(주도섹터 TOP · 섹터 순위 10위 · 향후 주도 가능성 섹터 · 모멘텀 지도 · "
-             "섹터별 1·2·3위 종목 · 주간 수익률 · 주별 주도섹터 변화 · 추가 제안)을 A4 PDF로 만듭니다.")
+             "섹터별 1·2·3위 종목 · 주간 수익률 · 주별 주도섹터 변화 · 추가 제안)을 A4 PDF로 만들고, "
+             "마지막 가로 페이지에 ‘📊 순위 추이’(최근 13주) 그래프를 넣습니다.")
     if st.button("PDF 만들기", type="primary"):
         with st.spinner("PDF 만드는 중…"):
             st.session_state.pdf = build_pdf(res, idx, note=f"{weighting} · 현재가 {pd.Timestamp.now(tz='Asia/Seoul'):%H:%M}",

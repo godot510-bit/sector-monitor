@@ -94,6 +94,28 @@ def future_leaders(members, wc, wa, now, sm, top_n=5, n=5, per=5):
     return t, picks
 
 
+# ───────────── 주간 순위 추이 (최근 13주) ─────────────
+def rank_history(members, wc, wa, weeks=13, top=5):
+    """주마다 주도섹터 TOP과 향후 주도 가능성 순위 → (lead, outlook)
+    각 표: 행 = 주(날짜), 열 = 섹터, 값 = 순위(1~top). 그 주에 순위 밖이면 빈칸."""
+    lead, outl = {}, {}
+    for k in range(weeks - 1, -1, -1):
+        if len(wc) - k < 30:
+            continue
+        wck, wak = (wc.iloc[:-k], wa.iloc[:-k]) if k else (wc, wa)
+        smk = stock_metrics(wck, wak, 0)
+        nowk = sector_table(members, smk)
+        day = wck.index[-1]
+        lead[day] = {s: int(r) for s, r in nowk["순위"].items() if r <= top}
+        try:
+            ol, _ = future_leaders(members, wck, wak, nowk, smk, top_n=top, n=top)
+            outl[day] = {s: i for i, s in enumerate(ol.index, 1)}
+        except Exception:
+            outl[day] = {}
+    to_df = lambda d: pd.DataFrame.from_dict(d, orient="index").sort_index()
+    return to_df(lead), to_df(outl)
+
+
 def compute(members, close, vol, quotes=None, anchor="FRI", drop_partial_after=None,
             hist_weeks=8, heat_weeks=12, top_n=3):
     wc, wa = to_weekly(close, vol, drop_partial_after=drop_partial_after, anchor=anchor)
@@ -114,7 +136,12 @@ def compute(members, close, vol, quotes=None, anchor="FRI", drop_partial_after=N
     if quotes is not None:
         outlook_stocks = {k: v.drop(columns=[c for c in quotes.columns if c in v]).merge(
             quotes, left_on="code", right_index=True, how="left") for k, v in outlook_stocks.items()}
+    try:
+        lead_hist, outlook_hist = rank_history(members, wc, wa, weeks=13, top=top_n)
+    except Exception:
+        lead_hist, outlook_hist = pd.DataFrame(), pd.DataFrame()
     return {
+        "lead_hist": lead_hist, "outlook_hist": outlook_hist,
         "outlook": outlook, "outlook_stocks": outlook_stocks,
         "wc": wc, "wa": wa, "sm": sm, "now": now, "stocks": stocks,
         "hist": leader_history(members, wc, wa, weeks=hist_weeks, top=top_n),

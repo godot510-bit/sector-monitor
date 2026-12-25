@@ -17,7 +17,9 @@ from reportlab.lib.styles import ParagraphStyle  # noqa: E402
 from reportlab.lib.units import mm  # noqa: E402
 from reportlab.pdfbase import pdfmetrics  # noqa: E402
 from reportlab.pdfbase.ttfonts import TTFont  # noqa: E402
-from reportlab.platypus import (Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate,  # noqa: E402
+from reportlab.lib.pagesizes import landscape  # noqa: E402
+from reportlab.platypus import (BaseDocTemplate, Frame, NextPageTemplate, PageTemplate,  # noqa: E402
+                                Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate,  # noqa: E402
                                 Spacer, Table, TableStyle)
 
 from sector_analysis import sector_stocks  # noqa: E402
@@ -167,18 +169,65 @@ def heat_png(heat, order):
     return fig
 
 
+PALETTE = ["#e5484d", "#3b82f6", "#f5a623", "#30a46c", "#8e4ec6", "#0091ff", "#e93d82", "#12a594",
+           "#ad7f58", "#6e56cf", "#ff8b3e", "#3e63dd", "#7d8a00", "#d6409f", "#0d74ce", "#9a6700",
+           "#2b9a66", "#c2298a", "#5b5bd6", "#a35829"]
+
+
+def bump_png(hist, top=5, title=""):
+    """주간 순위 추이 (선그래프): 순위 안에 든 주만 선이 이어지고, 빠지면 끊김"""
+    _fonts()
+    fig, ax = plt.subplots(figsize=(12, 4.0))
+    if hist is None or hist.empty:
+        ax.text(0.5, 0.5, "데이터 없음", ha="center", va="center", transform=ax.transAxes)
+        ax.axis("off")
+        return fig
+    x = np.arange(len(hist))
+    order = sorted(hist.columns, key=lambda c: (hist[c].first_valid_index(), hist[c].min()))
+    for i, sec in enumerate(order):
+        y = hist[sec].astype(float).values
+        col = PALETTE[i % len(PALETTE)]
+        ax.plot(x, y, "-o", color=col, lw=2.4, ms=6.5, markeredgecolor="white", markeredgewidth=1, zorder=3)
+        # 구간마다 시작점과 끝점에 섹터 이름
+        on = ~np.isnan(y)
+        starts = [j for j in range(len(y)) if on[j] and (j == 0 or not on[j - 1])]
+        ends = [j for j in range(len(y)) if on[j] and (j == len(y) - 1 or not on[j + 1])]
+        for j in starts:
+            ax.annotate(sec, (x[j], y[j]), xytext=(-6, 7), textcoords="offset points", fontsize=7.5,
+                        color=col, ha="right" if j > 0 else "left", fontweight="bold")
+        for j in ends:
+            if j not in starts or j == len(y) - 1:
+                ax.annotate(sec if j == len(y) - 1 else "", (x[j], y[j]), xytext=(7, -3),
+                            textcoords="offset points", fontsize=8, color=col, fontweight="bold")
+    ax.set_ylim(top + 0.6, 0.4)
+    ax.set_yticks(range(1, top + 1))
+    ax.set_yticklabels([f"{i}위" for i in range(1, top + 1)], fontsize=9)
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"{d:%m/%d}" for d in hist.index], fontsize=8.5)
+    ax.set_xlim(-0.6, len(x) - 1 + 1.8)
+    ax.grid(axis="y", color="#e6e6e6", lw=0.8)
+    ax.grid(axis="x", color="#f2f2f2", lw=0.6)
+    for sp in ("top", "right", "left"):
+        ax.spines[sp].set_visible(False)
+    if title:
+        ax.set_title(title, fontsize=11, loc="left", fontweight="bold")
+    return fig
+
+
 def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
     S = _styles()
     now, top_n = res["now"], res["top_n"]
     recent = res.get("recent", {})
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm,
-                            topMargin=12 * mm, bottomMargin=12 * mm,
-                            title="주도섹터 모니터", author="주도섹터 모니터")
+    doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm,
+                          topMargin=12 * mm, bottomMargin=12 * mm,
+                          title=res.get("title", "주도섹터 모니터"), author="주도섹터 모니터")
+    LW, LH = landscape(A4)
     W = (A4[0] - 24 * mm) / mm   # 본문 폭(mm)
     E = []
 
-    E.append(Paragraph("주도섹터 모니터", S["title"]))
+    E.append(Paragraph(res.get("title", "주도섹터 모니터"), S["title"]))
+    PF = res.get("price_fmt", "{:,.0f}")
     sub = f"{res['last_day']:%Y-%m-%d} 마감 · 주봉 기준 {res['base']:%m/%d}"
     if idx:
         sub += " · " + " · ".join(f"{k} {v[0]:,.2f} ({v[1]:+.2f}%)" for k, v in idx.items())
@@ -244,7 +293,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
             if d is not None and len(d):
                 rows = [["", "예상 종목", "현재가", "1주", "4주", "12주", "거래대금", "추세"]]
                 for j, (_, x) in enumerate(d.iterrows(), 1):
-                    rows.append([j, x["종목명"], _p(x.get("price"), "{:,.0f}"), _p(x["r1w"]), _p(x["r4w"]),
+                    rows.append([j, x["종목명"], _p(x.get("price"), PF), _p(x["r1w"]), _p(x["r4w"]),
                                  _p(x["r12w"]), _p(x["amt"], "{:.1f}배"),
                                  "정배열" if x["aligned"] == True else ("20주↑" if x["above20"] == True else "")])
                 E.append(Spacer(1, 2))
@@ -276,7 +325,7 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
             k = int(x["강도순위"])
             rows.append([
                 Paragraph(f"<b>{int(r['순위'])}. {sec}</b>", S["cell"]) if j == 0 else "", f"{k}위", x["종목명"],
-                _p(x.get("marcap"), "{:,.0f}"), _p(x.get("price"), "{:,.0f}"), _p(x.get("chg"), "{:+.1f}%"),
+                _p(x.get("marcap"), "{:,.0f}"), _p(x.get("price"), PF), _p(x.get("chg"), "{:+.1f}%"),
                 _p(x["r1w"]), _p(x["r4w"]), _p(x["r12w"]), _p(x["dd52"], "{:.0f}%"), _p(x["amt"], "{:.1f}배")])
             if k in (1, 2):
                 bg[len(rows) - 1] = GOLD if k == 1 else SILVER
@@ -322,17 +371,36 @@ def build_pdf(res, idx=None, note="", sugg=None, missing=None) -> bytes:
         E.append(Paragraph("9. 분류 밖 급등 종목 (최근 5거래일)", S["h"]))
         rows = [["종목명", "시총(억)", "현재가", "1일", "5일", "20일", "거래소 업종", "제안 섹터"]]
         for _, x in missing.iterrows():
-            rows.append([x["name"], _p(x["marcap"], "{:,.0f}"), _p(x["price"], "{:,.0f}"), _p(x["chg"]),
+            rows.append([x["name"], _p(x["marcap"], "{:,.0f}"), _p(x["price"], PF), _p(x["chg"]),
                          _p(x["r5d"]), _p(x["r20d"]), Paragraph(str(x["업종"]), S["small"]), x["제안섹터"]])
         ww = [24, 15, 13, 11, 11, 11, 40, 22]
         E.append(_table(rows, [w * W / sum(ww) * mm for w in ww], num_cols=range(1, 6), color_cols=(3, 4, 5)))
+
+    # 마지막: 가로 페이지 — 주간 순위 추이 (최근 13주)
+    lh, oh = res.get("lead_hist"), res.get("outlook_hist")
+    if lh is not None and len(lh):
+        E.append(NextPageTemplate("land"))
+        E.append(PageBreak())
+        LWmm = (LW - 24 * mm) / mm
+        E.append(Paragraph(f"주간 순위 추이 — 최근 {len(lh)}주 ({lh.index[0]:%m/%d} → {lh.index[-1]:%m/%d})", S["h"]))
+        E.append(_img(bump_png(lh, top_n, f"주도섹터 TOP {top_n}"), LWmm * 0.86))
+        if oh is not None and len(oh):
+            E.append(_img(bump_png(oh, top_n, f"향후 주도 가능성 {top_n}"), LWmm * 0.86))
+        E.append(Paragraph("선이 이어지는 동안 순위 안에 있었고, 끊기면 순위 밖으로 나간 것 · 위로 갈수록 상위 · "
+                           "향후 주도 가능성은 처음 나온 주부터 그려짐", S["small"]))
 
     def footer(canvas, doc_):
         canvas.saveState()
         canvas.setFont(_fonts()[0], 7)
         canvas.setFillColor(colors.HexColor("#888888"))
-        canvas.drawRightString(A4[0] - 12 * mm, 7 * mm, f"주도섹터 모니터 · {doc_.page}")
+        canvas.drawRightString(canvas._pagesize[0] - 12 * mm, 7 * mm, f"주도섹터 모니터 · {doc_.page}")
         canvas.restoreState()
 
-    doc.build(E, onFirstPage=footer, onLaterPages=footer)
+    doc.addPageTemplates([
+        PageTemplate(id="port", pagesize=A4, onPage=footer,
+                     frames=[Frame(12 * mm, 12 * mm, A4[0] - 24 * mm, A4[1] - 24 * mm, id="fp")]),
+        PageTemplate(id="land", pagesize=(LW, LH), onPage=footer,
+                     frames=[Frame(12 * mm, 10 * mm, LW - 24 * mm, LH - 20 * mm, id="fl")]),
+    ])
+    doc.build(E)
     return buf.getvalue()
